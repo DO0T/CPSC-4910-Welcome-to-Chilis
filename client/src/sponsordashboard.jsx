@@ -19,6 +19,7 @@ function SponsorDashboard() {
   const [dashboard, setDashboard] = useState({ data: null, loading: true, error: '' });
   const [applications, setApplications] = useState({ data: [], loading: true, error: '' });
   const [confirmation, setConfirmation] = useState(null);
+  const [decisionReason, setDecisionReason] = useState('');
   const [savingApplicationId, setSavingApplicationId] = useState(null);
   const [applicationNotice, setApplicationNotice] = useState({ text: '', error: false });
   const [selectedApplicationIds, setSelectedApplicationIds] = useState([]);
@@ -76,7 +77,7 @@ function SponsorDashboard() {
       const response = await fetch(`${API_BASE_URL}/api/sponsor/applications/${application.applicationId}`, {
         method: 'PATCH',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({ decision, reason: decisionReason.trim() || undefined }),
       });
       if (response.status === 401) {
         sessionStorage.removeItem('authToken');
@@ -91,6 +92,7 @@ function SponsorDashboard() {
         data: current.data.filter((item) => item.applicationId !== application.applicationId),
       }));
       setConfirmation(null);
+      setDecisionReason('');
       setSelectedApplicationIds((current) => current.filter((id) => id !== application.applicationId));
       setDriverDetails((current) => current?.applicationId === application.applicationId ? null : current);
       setApplicationNotice({
@@ -156,7 +158,7 @@ function SponsorDashboard() {
       const response = await fetch(`${API_BASE_URL}/api/sponsor/applications/bulk/decision`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ applicationIds, decision }),
+        body: JSON.stringify({ applicationIds, decision, reason: decisionReason.trim() || undefined }),
       });
       if (response.status === 401) {
         sessionStorage.removeItem('authToken');
@@ -174,6 +176,7 @@ function SponsorDashboard() {
       setSelectedApplicationIds([]);
       setBulkConfirmation(null);
       setConfirmation(null);
+      setDecisionReason('');
       setDriverDetails((current) => processedIds.has(current?.applicationId) ? null : current);
       setApplicationNotice({
         text: `${applicationIds.length} application${applicationIds.length === 1 ? '' : 's'} ${decision === 'APPROVED' ? 'approved' : 'denied'}.`,
@@ -326,6 +329,7 @@ function SponsorDashboard() {
             <Link className="sponsor-dashboard-link" to="/support">Support</Link>
             <Link className="sponsor-dashboard-link" to="/point-disputes">Point disputes</Link>
             <Link className="sponsor-dashboard-link" to="/sponsor-drivers">Drivers &amp; points</Link>
+            <Link className="sponsor-dashboard-link" to="/sponsor-reports">Reports</Link>
             <Link className="sponsor-dashboard-link" to="/sponsor-organization">Sponsor info</Link>
             <Link className="sponsor-dashboard-link" to="/sponsor-catalog">Manage catalog</Link>
             <button type="button" onClick={() => navigate('/editprofile')}>Edit profile</button>
@@ -401,6 +405,12 @@ function SponsorDashboard() {
                 <div className="sponsor-bulk-confirmation" role="group" aria-label="Confirm bulk decision">
                   <p>{bulkConfirmation.decision === 'APPROVED' ? 'Approve' : 'Deny'} {bulkConfirmation.applicationIds.length} selected application{bulkConfirmation.applicationIds.length === 1 ? '' : 's'}?
                     {bulkConfirmation.decision === 'DENIED' && ' Drivers can reapply in 30 days.'}</p>
+                  <label className="sponsor-decision-reason">
+                    Reason (saved to the audit log)
+                    <input type="text" maxLength={255} value={decisionReason}
+                      onChange={(event) => setDecisionReason(event.target.value)}
+                      placeholder={bulkConfirmation.decision === 'APPROVED' ? 'Meets program requirements' : 'Does not meet requirements'} />
+                  </label>
                   <div className="sponsor-application-actions">
                     <button type="button" className={bulkConfirmation.decision === 'APPROVED' ? 'sponsor-approve-button' : 'sponsor-deny-button'}
                       disabled={savingApplicationId !== null} onClick={decideSelectedApplications}>
@@ -433,6 +443,12 @@ function SponsorDashboard() {
                         <span>{confirmation.decision === 'APPROVED'
                           ? `Approve ${application.driverName}'s application?`
                           : `Deny ${application.driverName}'s application? They can reapply in 30 days.`}</span>
+                        <label className="sponsor-decision-reason">
+                          Reason (saved to the audit log)
+                          <input type="text" maxLength={255} value={decisionReason}
+                            onChange={(event) => setDecisionReason(event.target.value)}
+                            placeholder={confirmation.decision === 'APPROVED' ? 'Meets program requirements' : 'Does not meet requirements'} />
+                        </label>
                         <div className="sponsor-application-actions">
                           <button type="button" className={confirmation.decision === 'APPROVED' ? 'sponsor-approve-button' : 'sponsor-deny-button'}
                             disabled={savingApplicationId !== null}

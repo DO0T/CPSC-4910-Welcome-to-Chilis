@@ -5,6 +5,7 @@ import LogoutButton from './logoutbutton.jsx';
 import './driverdashboard.css';
 import './sponsordashboard.css';
 import './sponsordrivers.css';
+import { PURCHASE_STATUS_LABELS } from './reportUtils.js';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL ||
   (import.meta.env.DEV ? 'http://localhost:5000' : 'http://52.23.134.146:5000');
@@ -81,11 +82,38 @@ function SponsorDrivers() {
   async function loadDetails(driverId) {
     setDetails({ id: driverId, loading: true, data: null, error: '' });
     try {
-      const data = await api(`/api/sponsor/drivers/${driverId}`);
+      const [data, purchases] = await Promise.all([
+        api(`/api/sponsor/drivers/${driverId}`),
+        api(`/api/sponsor/drivers/${driverId}/purchases`).catch((error) => ({ error: error.message })),
+      ]);
+      data.purchases = Array.isArray(purchases) ? purchases : [];
+      data.purchasesError = Array.isArray(purchases) ? '' : purchases.error;
       setDetails((current) => (current?.id === driverId ? { id: driverId, loading: false, data, error: '' } : current));
     } catch (error) {
       setDetails((current) => (current?.id === driverId
         ? { id: driverId, loading: false, data: null, error: error.message } : current));
+    }
+  }
+
+  async function updatePurchaseStatus(driverId, purchase, status) {
+    if (!status || status === purchase.status) return;
+    if (status === 'CANCELLED' && !window.confirm(
+      `Cancel order #${purchase.id}? ${purchase.pointsSpent.toLocaleString()} points will be refunded to the driver. This cannot be undone.`)) {
+      return;
+    }
+    setBusy(`purchase-${purchase.id}`);
+    setNotice({ text: '', error: false });
+    try {
+      const data = await api(`/api/sponsor/purchases/${purchase.id}/status`, {
+        method: 'PATCH', body: JSON.stringify({ status }),
+      });
+      setNotice({ text: data.message, error: false });
+      await loadDetails(driverId);
+      if (data.refundedPoints) await loadDrivers();
+    } catch (error) {
+      setNotice({ text: error.message, error: true });
+    } finally {
+      setBusy('');
     }
   }
 
@@ -202,6 +230,7 @@ function SponsorDrivers() {
           </div>
           <nav className="dashboard-nav" aria-label="Account actions">
             <Link className="sponsor-dashboard-link" to="/sponsor-dashboard">Dashboard</Link>
+            <Link className="sponsor-dashboard-link" to="/sponsor-reports">Reports</Link>
             <LogoutButton />
           </nav>
         </header>
@@ -299,6 +328,39 @@ function SponsorDrivers() {
                                 </li>
                               ))}
                             </ul>)}</SmartList>
+                          )}
+                          <h3 className="sponsor-history-title">Purchase history with your organization</h3>
+                          {details.data.purchasesError ? (
+                            <p role="alert">{details.data.purchasesError}</p>
+                          ) : details.data.purchases.length === 0 ? (
+                            <p>No purchases yet.</p>
+                          ) : (
+                            <ul className="sponsor-history-list sponsor-purchase-list">
+                              {details.data.purchases.map((purchase) => (
+                                <li key={purchase.id}>
+                                  <span>
+                                    <strong>#{purchase.id} · {purchase.itemTitle}</strong>
+                                    <span className="sponsor-list-detail">
+                                      {formatDate(purchase.purchasedAt)} · {purchase.pointsSpent.toLocaleString()} pts ({dollars(purchase.dollarValue)})
+                                      {purchase.deliveryAddress && ` · Ship to: ${purchase.deliveryAddress}`}
+                                    </span>
+                                  </span>
+                                  {purchase.status === 'CANCELLED' ? (
+                                    <span className="sponsor-purchase-status sponsor-points-negative">Cancelled</span>
+                                  ) : (
+                                    <span className="sponsor-purchase-status">
+                                      <select value={purchase.status} disabled={busy !== ''}
+                                        aria-label={`Status for order #${purchase.id}`}
+                                        onChange={(event) => updatePurchaseStatus(details.id, purchase, event.target.value)}>
+                                        {Object.entries(PURCHASE_STATUS_LABELS).map(([value, label]) => (
+                                          <option key={value} value={value}>{label}</option>
+                                        ))}
+                                      </select>
+                                    </span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
                           )}
                         </>
                       )}

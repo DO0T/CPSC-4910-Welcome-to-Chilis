@@ -16,6 +16,7 @@ function createPointDisputesRouter(pool) {
         FROM DriverPoints p JOIN Sponsors s ON s.sponsor_id = p.sponsor_id
         LEFT JOIN PointDisputes d ON d.point_id = p.id
         WHERE p.driver_id = ? AND p.point_change < 0 AND d.dispute_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM DriverPurchases dp WHERE dp.point_transaction_id = p.id)
         ORDER BY p.transaction_date DESC, p.id DESC`,
         [req.userId],
       );
@@ -88,7 +89,11 @@ function createPointDisputesRouter(pool) {
       connection = await pool.getConnection();
       await connection.beginTransaction();
       const [points] = await connection.query(
-        'SELECT id, sponsor_id FROM DriverPoints WHERE id = ? AND driver_id = ? AND point_change < 0 AND sponsor_id IS NOT NULL FOR UPDATE',
+        // Purchase deductions are refunded by cancelling the purchase, not by a dispute;
+        // allowing both would refund the same points twice.
+        `SELECT id, sponsor_id FROM DriverPoints p WHERE id = ? AND driver_id = ? AND point_change < 0
+         AND sponsor_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM DriverPurchases dp WHERE dp.point_transaction_id = p.id) FOR UPDATE`,
         [pointId, req.userId],
       );
       if (!points.length) {
@@ -232,9 +237,11 @@ function createPointDisputesRouter(pool) {
           [rows[0].driver_id, rows[0].sponsor_id, restoredPoints, reason],
         );
         await connection.query(
-          "INSERT INTO AuditLog (username, event_category, status, details) SELECT username, 'Point Change', 'Success', ? FROM Users WHERE user_id = ?",
+          "INSERT INTO AuditLog (username, event_category, status, details, driver_id, sponsor_id) SELECT username, 'Point Change', 'Success', ?, ?, ? FROM Users WHERE user_id = ?",
           [
             `Driver ID: ${rows[0].driver_id}; Sponsor ID: ${rows[0].sponsor_id}; Points changed by ${restoredPoints}; Reason: ${reason}`,
+            rows[0].driver_id,
+            rows[0].sponsor_id,
             rows[0].driver_id,
           ],
         );

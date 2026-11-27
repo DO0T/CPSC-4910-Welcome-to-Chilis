@@ -149,3 +149,21 @@
     text-align: left;
   }
 }
+.sponsor-purchase-list li {
+  align-items: center;
+  gap: 12px;
+}
+
+.sponsor-purchase-list li > span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sponsor-purchase-status select {
+  padding: 6px 10px;
+  border: 1px solid #d8cfc3;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+}

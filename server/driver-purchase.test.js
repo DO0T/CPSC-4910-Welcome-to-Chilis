@@ -71,7 +71,8 @@ test('updates purchase details only for the logged-in driver and completed purch
   const response = await request(app).patch('/catalog/purchases/23/details').send({ deliveryAddress: '  123 Main St  ', contactEmail: '  driver@example.com ', driverId: 999 });
   expect(response.statusCode).toBe(200);
   expect(response.body).toMatchObject({ deliveryAddress: '123 Main St', contactEmail: 'driver@example.com' });
-  expect(pool.query.mock.calls[0][0]).toContain("driver_id = ? AND status = 'COMPLETED'");
+  // Details stay editable until the sponsor ships the order
+  expect(pool.query.mock.calls[0][0]).toContain("driver_id = ? AND status IN ('COMPLETED', 'PROCESSING')");
   expect(pool.query.mock.calls[0][1]).toEqual(['123 Main St', 'driver@example.com', 23, 42]);
 });
 

@@ -10,6 +10,7 @@ import SponsorDashboard from './sponsordashboard.jsx';
 import SponsorCatalog from './sponsorcatalog.jsx';
 import SponsorDrivers from './sponsordrivers.jsx';
 import SponsorOrganization from './sponsororganization.jsx';
+import SponsorReports from './sponsorreports.jsx';
 import AdminDashboard from './admindashboard.jsx';
 import ImpersonationBanner from './ImpersonationBanner.jsx';
 import About from './about.jsx';
@@ -38,6 +39,7 @@ function App() {
       <Route path="/sponsor-catalog" element={<SponsorCatalog />} />
       <Route path="/sponsor-drivers" element={<SponsorDrivers />} />
       <Route path="/sponsor-organization" element={<SponsorOrganization />} />
+      <Route path="/sponsor-reports" element={<SponsorReports />} />
       <Route path="/admin-dashboard" element={<AdminDashboard />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />

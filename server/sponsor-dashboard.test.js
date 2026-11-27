@@ -55,7 +55,9 @@ test('returns only the logged-in sponsor organization data', async () => {
   });
   expect(pool.query).toHaveBeenNthCalledWith(1, expect.stringContaining('WHERE u.user_id = ?'), [12]);
   expect(pool.query.mock.calls[1][1]).toEqual([7, 7]);
-  expect(pool.query.mock.calls[1][0]).toContain("status = 'APPROVED'");
+  // Counts current memberships, so dropped drivers with old approvals are excluded
+  expect(pool.query.mock.calls[1][0]).toContain('FROM DriverSponsorships WHERE sponsor_id = ?');
+  expect(pool.query.mock.calls[1][0]).not.toContain('DriverApplications');
   for (let call = 3; call <= 4; call += 1) {
     expect(pool.query.mock.calls[call - 1][1]).toEqual([7]);
   }

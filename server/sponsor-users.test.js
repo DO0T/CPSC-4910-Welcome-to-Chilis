@@ -287,22 +287,17 @@ test('sponsor dropping a driver removes the membership for their own organizatio
   expect(deleteCall[1]).toEqual([12, 7]);
 });
 
-test('sponsor assigning a driver always uses their own organization', async () => {
+test('sponsors cannot force-assign existing drivers; they must apply', async () => {
   const token = await loginAsSponsor();
-
-  pool.query.mockResolvedValueOnce([[SPONSOR_ORG]]);
-  connection.query
-    .mockResolvedValueOnce([[{ user_id: 12, name: 'Dana', username: 'driver@example.com' }]])
-    .mockResolvedValueOnce([{}]) // Drivers
-    .mockResolvedValueOnce([{}]) // DriverSponsorships
-    .mockResolvedValueOnce([{}]); // audit
 
   const response = await request(app)
     .post('/api/admin/drivers/12/assign')
     .set('Authorization', `Bearer ${token}`)
     .send({ sponsorId: 999 });
 
-  expect(response.statusCode).toBe(200);
-  const membership = connection.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO DriverSponsorships'));
-  expect(membership[1]).toEqual([12, 7]);
+  expect(response.statusCode).toBe(403);
+  expect(connection.query).not.toHaveBeenCalledWith(
+    expect.stringContaining('INSERT INTO DriverSponsorships'),
+    expect.anything()
+  );
 });

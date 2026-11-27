@@ -22,6 +22,7 @@ function LogoutButton() {
       console.error('Logout request failed:', error);
     } finally {
       sessionStorage.removeItem('authToken');
+      sessionStorage.removeItem('userRole');
       navigate('/login');
     }
   };

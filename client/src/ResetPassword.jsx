@@ -24,6 +24,11 @@ export default function ResetPassword() {
       return;
     }
 
+    if (newPassword.length < 8) {
+      setError("Password must be at least 8 characters");
+      return;
+    }
+
     if (!token) {
       setError("Missing or invalid reset token link");
       return;

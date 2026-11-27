@@ -84,7 +84,7 @@ function createDriverCatalogRouter(pool) {
       const [rows] = await pool.query(
         `SELECT purchase_id, sponsor_id, sponsor_name, catalog_item_id, item_title,
                 item_image_url, points_spent, status, purchased_at, delivery_address, contact_email,
-                (status = 'COMPLETED' AND purchased_at <= NOW()
+                (status IN ('COMPLETED', 'PROCESSING') AND purchased_at <= NOW()
                   AND NOW() < DATE_ADD(purchased_at, INTERVAL 24 HOUR)) AS can_cancel
          FROM DriverPurchases WHERE driver_id = ? ORDER BY purchased_at DESC, purchase_id DESC`,
         [req.userId]
@@ -118,13 +118,13 @@ function createDriverCatalogRouter(pool) {
     try {
       const [result] = await pool.query(
         `UPDATE DriverPurchases SET delivery_address = ?, contact_email = ?
-         WHERE purchase_id = ? AND driver_id = ? AND status = 'COMPLETED'`,
+         WHERE purchase_id = ? AND driver_id = ? AND status IN ('COMPLETED', 'PROCESSING')`,
         [address, email, id, req.userId]
       );
       if (!result.affectedRows) {
         const [rows] = await pool.query('SELECT status FROM DriverPurchases WHERE purchase_id = ? AND driver_id = ?', [id, req.userId]);
         if (!rows.length) return res.status(404).json({ message: 'Purchase not found.' });
-        return res.status(409).json({ message: 'Cancelled purchases cannot be updated.' });
+        return res.status(409).json({ message: 'Cancelled, shipped, or delivered purchases cannot be updated.' });
       }
       return res.json({ message: 'Purchase details updated.', deliveryAddress: address, contactEmail: email });
     } catch (error) {
@@ -158,7 +158,8 @@ function createDriverCatalogRouter(pool) {
         return res.status(404).json({ message: 'Purchase not found.' });
       }
       const purchase = rows[0];
-      if (purchase.status !== 'COMPLETED' || Number(purchase.within_window) !== 1) {
+      // Orders can be cancelled until the sponsor ships them, within 24 hours.
+      if (!['COMPLETED', 'PROCESSING'].includes(purchase.status) || Number(purchase.within_window) !== 1) {
         await connection.rollback();
         return res.status(409).json({ message: 'This purchase has already been cancelled or its 24-hour cancellation window has ended.' });
       }

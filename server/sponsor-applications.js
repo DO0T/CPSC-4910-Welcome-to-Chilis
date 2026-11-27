@@ -1,6 +1,27 @@
 const express = require('express');
 
-function createSponsorApplicationsRouter(pool) {
+function decisionReason(body, decision) {
+  const text = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 255) : '';
+  return text || (decision === 'APPROVED' ? 'Approved by sponsor' : 'Denied by sponsor');
+}
+
+// Records the decision in the audit log under the driver's email (one row per driver).
+async function logDecisions(db, createAuditLog, rows, sponsorId, decision, reason, sponsorUserId) {
+  if (!createAuditLog) return;
+  const status = decision === 'APPROVED' ? 'ACCEPTED' : 'REJECTED';
+  for (const row of rows) {
+    const [users] = await db.query('SELECT username FROM Users WHERE user_id = ? LIMIT 1', [row.driver_id]);
+    await createAuditLog(
+      users?.[0]?.username || null,
+      'Driver Application',
+      status,
+      `Application ID: ${row.application_id}; Driver ID: ${row.driver_id}; Sponsor ID: ${sponsorId}; Decided by user ID ${sponsorUserId}; Reason: ${reason}`,
+      db
+    );
+  }
+}
+
+function createSponsorApplicationsRouter(pool, createAuditLog) {
   const router = express.Router();
 
   router.get('/', async (req, res) => {
@@ -151,6 +172,8 @@ function createSponsorApplicationsRouter(pool) {
           rows.flatMap((row) => [row.driver_id, sponsorId])
         );
       }
+      await logDecisions(connection, createAuditLog, rows, sponsorId, decision,
+        decisionReason(req.body, decision), req.userId);
 
       await connection.commit();
       return res.json({ applicationIds: ids, status: decision, count: ids.length });
@@ -216,6 +239,8 @@ function createSponsorApplicationsRouter(pool) {
           [applications[0].driver_id, sponsorId]
         );
       }
+      await logDecisions(connection, createAuditLog, applications, sponsorId, decision,
+        decisionReason(req.body, decision), req.userId);
       await connection.commit();
 
       return res.json({ applicationId, status: decision, driverId: applications[0].driver_id });

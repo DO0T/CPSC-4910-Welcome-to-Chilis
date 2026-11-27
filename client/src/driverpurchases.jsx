@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import LogoutButton from './logoutbutton.jsx';
 import './driverdashboard.css';
 import './driverpurchases.css';
+import { purchaseStatusLabel } from './reportUtils.js';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL ||
   (import.meta.env.DEV ? 'http://localhost:5000' : 'http://52.23.134.146:5000');
@@ -141,9 +142,9 @@ export default function DriverPurchases() {
           : error ? <p className="dashboard-message" role="alert">{error}</p>
           : purchases.length === 0 ? <p className="dashboard-message">No purchases yet. <Link to="/driver-catalog">Explore rewards</Link> to get started.</p>
           : <ul className="purchase-list">{purchases.map((purchase) => <li className="purchase-row" key={purchase.id}>
-            <div className="purchase-overview"><PurchaseImage purchase={purchase} /><div className="purchase-info"><h3>{purchase.itemTitle}</h3><p>{purchase.sponsorName} · {purchaseDate(purchase.purchasedAt)}</p><span className={`purchase-status ${purchase.status === 'CANCELLED' ? 'purchase-status-cancelled' : ''}`}>{purchase.status === 'COMPLETED' ? 'Completed' : purchase.status === 'CANCELLED' ? 'Cancelled' : purchase.status}</span></div><strong className="purchase-cost">{purchase.pointsSpent.toLocaleString()} pts</strong></div>
-            <details className="purchase-receipt"><summary>View receipt</summary><div className="receipt-content"><h4>Purchase receipt</h4><dl><div><dt>Receipt number</dt><dd>#{purchase.id}</dd></div><div><dt>Item</dt><dd>{purchase.itemTitle}</dd></div><div><dt>Sponsor</dt><dd>{purchase.sponsorName}</dd></div><div><dt>Date</dt><dd>{purchaseDate(purchase.purchasedAt)}</dd></div><div><dt>Status</dt><dd>{purchase.status === 'COMPLETED' ? 'Completed' : purchase.status === 'CANCELLED' ? 'Cancelled' : purchase.status}</dd></div><div><dt>Points spent</dt><dd>{purchase.pointsSpent.toLocaleString()} pts</dd></div></dl><p>This is a simulated purchase. No real order was placed or shipped.</p></div></details>
-            {purchase.status === 'COMPLETED' && <PurchaseDetails purchase={purchase} onSave={saveDetails} busy={savingId !== null} />}
+            <div className="purchase-overview"><PurchaseImage purchase={purchase} /><div className="purchase-info"><h3>{purchase.itemTitle}</h3><p>{purchase.sponsorName} · {purchaseDate(purchase.purchasedAt)}</p><span className={`purchase-status ${purchase.status === 'CANCELLED' ? 'purchase-status-cancelled' : ''}`}>{purchaseStatusLabel(purchase.status)}</span></div><strong className="purchase-cost">{purchase.pointsSpent.toLocaleString()} pts</strong></div>
+            <details className="purchase-receipt"><summary>View receipt</summary><div className="receipt-content"><h4>Purchase receipt</h4><dl><div><dt>Receipt number</dt><dd>#{purchase.id}</dd></div><div><dt>Item</dt><dd>{purchase.itemTitle}</dd></div><div><dt>Sponsor</dt><dd>{purchase.sponsorName}</dd></div><div><dt>Date</dt><dd>{purchaseDate(purchase.purchasedAt)}</dd></div><div><dt>Status</dt><dd>{purchaseStatusLabel(purchase.status)}</dd></div><div><dt>Points spent</dt><dd>{purchase.pointsSpent.toLocaleString()} pts</dd></div></dl><p>This is a simulated purchase. No real order was placed or shipped.</p></div></details>
+            {['COMPLETED', 'PROCESSING'].includes(purchase.status) && <PurchaseDetails purchase={purchase} onSave={saveDetails} busy={savingId !== null} />}
             {purchase.canCancel && <div className="purchase-cancel"><button type="button" disabled={cancellingId !== null} onClick={() => cancelPurchase(purchase)}>{cancellingId === purchase.id ? 'Cancelling…' : 'Cancel purchase'}</button></div>}
           </li>)}</ul>}
       </section>

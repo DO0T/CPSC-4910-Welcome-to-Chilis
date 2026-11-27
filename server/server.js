@@ -58,9 +58,11 @@ async function createAuditLog(
       username,
       event_category,
       status,
-      details
+      details,
+      driver_id,
+      sponsor_id
     )
-    VALUES (?, ?, ?, ?);
+    VALUES (?, ?, ?, ?, ?, ?);
   `;
 
   await db.query(query,
@@ -68,8 +70,44 @@ async function createAuditLog(
       username,
       eventCategory,
       status,
-      details
+      details,
+      auditIdFrom("Driver", details),
+      auditIdFrom("Sponsor", details)
     ]);
+}
+
+// Every audit detail string uses "Driver ID: n; Sponsor ID: n", so the IDs are
+// stored in their own columns for per-sponsor and per-driver reports.
+function auditIdFrom(label, details) {
+  const match = new RegExp(`${label} ID: (\\d+)`).exec(String(details || ""));
+  return match ? Number(match[1]) : null;
+}
+
+function hashResetToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex");
+}
+
+// Ends every session that is acting as, or originated from, the given user.
+function endSessionsForUser(userId) {
+  for (const [tokenKey, sess] of sessions.entries()) {
+    if (
+      sess.userId === userId ||
+      sess.originalAdminId === userId ||
+      sess.originalSponsorUserId === userId
+    ) {
+      sessions.delete(tokenKey);
+    }
+  }
+}
+
+const MIN_PASSWORD_LENGTH = 8;
+
+// When a user stops being a Driver, their Drivers row is kept (it anchors point,
+// application and purchase history through foreign keys) but every sponsorship
+// is ended so they no longer appear in any sponsor organization.
+async function detachDriverRecord(db, userId) {
+  await db.query("DELETE FROM DriverSponsorships WHERE driver_id = ?;", [userId]);
+  await db.query("UPDATE Drivers SET sponsor_id = NULL WHERE user_id = ?;", [userId]);
 }
 
 async function logApplicationChange(
@@ -108,9 +146,9 @@ app.get("/api/health", (req, res) => {
 const sessions = new Map();
 const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
 
-// In-memory store for reset tokens (Token -> { email, expiresAt })
-const resetTokens = new Map();
-const RESET_TOKEN_DURATION_MS = 60 * 60 * 1000; // 1 hour
+// Reset tokens are stored (hashed) in PasswordResetTokens so a link works on any
+// server instance and survives restarts.
+const RESET_TOKEN_DURATION_MINUTES = 60;
 
 // Configure the email transporter using Mailtrap sandbox
 const transporter = nodemailer.createTransport({
@@ -155,7 +193,7 @@ app.use('/api/alerts', requireLogin, createAlertRouter(pool));
 app.use('/api/driver/applications', requireLogin, createDriverApplicationsRouter(pool, createAuditLog));
 app.use('/api/driver/sponsorships', requireLogin, createDriverSponsorshipsRouter(pool));
 app.use('/api/driver/catalog', requireLogin, createDriverCatalogRouter(pool));
-app.use('/api/sponsor/applications', requireLogin, createSponsorApplicationsRouter(pool));
+app.use('/api/sponsor/applications', requireLogin, createSponsorApplicationsRouter(pool, createAuditLog));
 app.use('/api/messaging', requireLogin, createMessagingRouter(pool));
 app.use('/api/support', requireLogin, createSupportRouter(pool));
 app.use('/api/point-disputes', requireLogin, createPointDisputesRouter(pool));
@@ -409,10 +447,16 @@ app.post("/api/forgot-password", async (req, res) => {
 
     if (rows.length > 0) {
       const resetToken = crypto.randomBytes(32).toString("hex");
-      resetTokens.set(resetToken, {
-        email: cleanEmail,
-        expiresAt: Date.now() + RESET_TOKEN_DURATION_MS,
-      });
+      // Only the newest link for an account stays valid.
+      await pool.query(
+        "DELETE FROM PasswordResetTokens WHERE user_id = ? AND used_at IS NULL;",
+        [rows[0].user_id]
+      );
+      await pool.query(
+        `INSERT INTO PasswordResetTokens (token_hash, user_id, expires_at)
+         VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ${RESET_TOKEN_DURATION_MINUTES} MINUTE);`,
+        [hashResetToken(resetToken), rows[0].user_id]
+      );
 
       // Strip any trailing slash so the link never ends up with "//reset-password"
       const frontendBase = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
@@ -438,44 +482,74 @@ app.post("/api/forgot-password", async (req, res) => {
 
 // Submit new password function
 app.post("/api/reset-password", async (req, res) => {
+  let connection;
   try {
     const { token, newPassword } = req.body || {};
 
-    if (!token || typeof newPassword !== "string" || !newPassword) {
+    if (typeof token !== "string" || !token || typeof newPassword !== "string" || !newPassword) {
       return res
         .status(400)
         .json({ message: "Token and new password are required" });
     }
-
-    const tokenData = resetTokens.get(token);
-
-    if (!tokenData || tokenData.expiresAt <= Date.now()) {
-      if (tokenData) resetTokens.delete(token);
-      return res.status(400).json({ message: "Invalid or expired reset token" });
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({
+        message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      });
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
 
-    await pool.query("UPDATE Users SET password_hash = ? WHERE username = ?;", [
-      passwordHash,
-      tokenData.email,
-    ]);
-
-    await pool.query(
-      "INSERT INTO AuditLog (username, event_category, status, details) VALUES (?, 'Password Change', 'Success', 'Password reset via email token link');",
-      [tokenData.email]
+    const [tokenRows] = await connection.query(
+      `SELECT t.user_id, u.username
+       FROM PasswordResetTokens t JOIN Users u ON u.user_id = t.user_id
+       WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > UTC_TIMESTAMP()
+       LIMIT 1 FOR UPDATE;`,
+      [hashResetToken(token)]
     );
+    if (tokenRows.length === 0) {
+      await connection.rollback();
+      return res.status(400).json({ message: "Invalid or expired reset token" });
+    }
+    const { user_id: userId, username } = tokenRows[0];
 
-    resetTokens.delete(token);
+    const [updated] = await connection.query(
+      "UPDATE Users SET password_hash = ? WHERE user_id = ?;",
+      [passwordHash, userId]
+    );
+    if (updated.affectedRows !== 1) {
+      await connection.rollback();
+      return res.status(400).json({ message: "Invalid or expired reset token" });
+    }
+
+    await connection.query(
+      "UPDATE PasswordResetTokens SET used_at = UTC_TIMESTAMP() WHERE user_id = ? AND used_at IS NULL;",
+      [userId]
+    );
+    await createAuditLog(
+      username,
+      "Password Change",
+      "Success",
+      `User ID: ${userId}; Password reset via email token link`,
+      connection
+    );
+    await connection.commit();
+
+    // Anyone still signed in with the old password is logged out.
+    endSessionsForUser(userId);
 
     return res.status(200).json({
       message: "Password has been successfully reset. You may now log in.",
     });
   } catch (error) {
+    if (connection) await connection.rollback();
     console.error("Reset password error:", error);
     return res.status(500).json({ error: "Internal Server Error" });
+  } finally {
+    if (connection) connection.release();
   }
-})
+});
 
 // --- PROFILE & DASHBOARD ROUTES ---
 
@@ -526,23 +600,40 @@ app.put("/api/profile", requireLogin, async (req, res) => {
       return res.status(409).json({ message: "That email is already in use" });
     }
 
+    const [currentRows] = await pool.query(
+      "SELECT username, password_hash FROM Users WHERE user_id = ? LIMIT 1;",
+      [req.userId]
+    );
+    if (currentRows.length === 0) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    // A sponsor viewing the site as one of their drivers must not be able to take
+    // over the account by changing its login email or password.
+    if (req.sessionData.originalSponsorUserId) {
+      if (cleanEmail !== String(currentRows[0].username).toLowerCase() || newPassword) {
+        return res.status(403).json({
+          message: "Email and password cannot be changed while viewing as a driver",
+        });
+      }
+    }
+
     let passwordHash;
     if (newPassword) {
-      // Allow an impersonating Admin to change the password without knowing the old one,
-      // or require currentPassword for standard self-updates.
-      if (!req.isAdmin) {
+      if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({
+          message: `New password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+        });
+      }
+      // Only an Admin who is viewing the site as another user may skip the current
+      // password; everyone else (including Admins on their own account) must enter it.
+      if (!req.sessionData.originalAdminId) {
         if (typeof currentPassword !== "string" || !currentPassword) {
           return res
             .status(400)
             .json({ message: "Enter your current password to change it" });
         }
-        const [userRows] = await pool.query(
-          "SELECT password_hash FROM Users WHERE user_id = ? LIMIT 1;",
-          [req.userId]
-        );
-        if (userRows.length === 0)
-          return res.status(404).json({ message: "User not found" });
-        if (!(await bcrypt.compare(currentPassword, userRows[0].password_hash))) {
+        if (!(await bcrypt.compare(currentPassword, currentRows[0].password_hash))) {
           return res
             .status(401)
             .json({ message: "Current password is incorrect" });
@@ -695,6 +786,14 @@ app.post("/api/driver-points", requireLogin, async (req, res) => {
       }
     }
 
+    // Points are tracked per sponsor; points with no sponsor could never be spent.
+    if (!effectiveSponsorId) {
+      await connection.rollback();
+      return res.status(400).json({
+        error: "This driver has no active sponsor. Assign them to a sponsor before changing points.",
+      });
+    }
+
     await connection.query(
       `
         UPDATE Drivers
@@ -835,7 +934,8 @@ app.get("/api/sponsor/dashboard", requireLogin, async (req, res) => {
         pool.query(
           "SELECT COUNT(*) AS sponsored_drivers FROM (" +
           "SELECT user_id AS driver_id FROM Drivers WHERE sponsor_id = ? " +
-          "UNION SELECT driver_id FROM DriverApplications WHERE sponsor_id = ? AND status = 'APPROVED'" +
+          // Current memberships only; an approved application stays APPROVED after a drop.
+          "UNION SELECT driver_id FROM DriverSponsorships WHERE sponsor_id = ?" +
           ") AS sponsor_drivers;",
           [sponsorId, sponsorId]
         ),
@@ -1006,6 +1106,15 @@ app.post("/api/admin/sponsors", requireLogin, requireAdmin, async (req, res) => 
         .json({ message: "Point value must be a positive number" });
     }
 
+    // Signup joins sponsors to an existing company by name, so names must stay unique.
+    const [duplicates] = await pool.query(
+      "SELECT sponsor_id FROM Sponsors WHERE LOWER(company_name) = LOWER(?) LIMIT 1;",
+      [cleanCompany]
+    );
+    if (duplicates.length > 0) {
+      return res.status(409).json({ message: "An organization with that name already exists" });
+    }
+
     const [result] = await pool.query(
       "INSERT INTO Sponsors (company_name, point_value) VALUES (?, ?);",
       [cleanCompany, numericPointValue]
@@ -1044,6 +1153,14 @@ app.put(
         return res.status(400).json({
           message: "Valid company name and positive point value are required",
         });
+      }
+
+      const [duplicates] = await pool.query(
+        "SELECT sponsor_id FROM Sponsors WHERE LOWER(company_name) = LOWER(?) AND sponsor_id <> ? LIMIT 1;",
+        [cleanCompany, sponsorId]
+      );
+      if (duplicates.length > 0) {
+        return res.status(409).json({ message: "Another organization already uses that name" });
       }
 
       await pool.query(
@@ -1281,9 +1398,7 @@ app.put(
           [targetUserId, parsedSponsorId]
         );
       } else if (nextRole === "Sponsor") {
-        await connection.query("DELETE FROM Drivers WHERE user_id = ?;", [
-          targetUserId,
-        ]);
+        await detachDriverRecord(connection, targetUserId);
         if (parsedSponsorId) {
           await connection.query(
             `
@@ -1302,9 +1417,7 @@ app.put(
         await connection.query("DELETE FROM SponsorUsers WHERE user_id = ?;", [
           targetUserId,
         ]);
-        await connection.query("DELETE FROM Drivers WHERE user_id = ?;", [
-          targetUserId,
-        ]);
+        await detachDriverRecord(connection, targetUserId);
       }
 
       for (const [tokenKey, sess] of sessions.entries()) {
@@ -1335,6 +1448,89 @@ app.put(
     }
   }
 );
+
+// Permanently delete a Driver or Sponsor account (Admin only).
+// Point ledger rows and purchase receipts are kept (they have no foreign key to
+// Users) so sales reports and sponsor balances stay accurate; they then show as
+// "Deleted user #id". Audit log entries are also kept.
+app.delete("/api/admin/users/:userId", requireLogin, requireAdmin, async (req, res) => {
+  const targetUserId = Number(req.params.userId);
+  const adminActorId = req.sessionData.originalAdminId || req.userId;
+  if (!Number.isSafeInteger(targetUserId) || targetUserId < 1) {
+    return res.status(400).json({ message: "Invalid user" });
+  }
+  if (targetUserId === adminActorId) {
+    return res.status(400).json({ message: "You cannot delete your own account" });
+  }
+
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    const [userRows] = await connection.query(
+      "SELECT user_id, name, username, role FROM Users WHERE user_id = ? LIMIT 1 FOR UPDATE;",
+      [targetUserId]
+    );
+    if (userRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: "User not found" });
+    }
+    const target = userRows[0];
+    if (target.role === "Admin") {
+      await connection.rollback();
+      return res.status(400).json({
+        message: "Admin accounts cannot be deleted here. Remove the Admin role first.",
+      });
+    }
+
+    const [orgRows] = await connection.query(
+      "SELECT sponsor_id FROM SponsorUsers WHERE user_id = ? LIMIT 1;",
+      [targetUserId]
+    );
+    const id = targetUserId;
+    // Children first, in foreign-key order.
+    const cleanup = [
+      ["DELETE FROM PointDisputeMessages WHERE author_id = ? OR dispute_id IN (SELECT dispute_id FROM (SELECT dispute_id FROM PointDisputes WHERE driver_id = ?) AS d);", [id, id]],
+      ["DELETE FROM PointDisputes WHERE driver_id = ?;", [id]],
+      ["DELETE FROM ConversationMessages WHERE author_id = ? OR conversation_id IN (SELECT conversation_id FROM (SELECT conversation_id FROM MessageConversations WHERE sender_id = ? OR recipient_id = ?) AS c);", [id, id, id]],
+      ["DELETE FROM MessageConversations WHERE sender_id = ? OR recipient_id = ?;", [id, id]],
+      ["DELETE FROM SupportMessages WHERE author_id = ? OR ticket_id IN (SELECT ticket_id FROM (SELECT ticket_id FROM SupportTickets WHERE requester_id = ?) AS t);", [id, id]],
+      ["DELETE FROM SupportTickets WHERE requester_id = ?;", [id]],
+      ["UPDATE DriverApplications SET decided_by = NULL WHERE decided_by = ?;", [id]],
+      ["DELETE FROM DriverApplications WHERE driver_id = ?;", [id]],
+      ["DELETE FROM DriverPostRemovalAccess WHERE driver_id = ?;", [id]],
+      ["DELETE FROM DriverSponsorships WHERE driver_id = ?;", [id]],
+      ["DELETE FROM Drivers WHERE user_id = ?;", [id]],
+      ["DELETE FROM SponsorUsers WHERE user_id = ?;", [id]],
+      // UserAlerts, notification preferences and reset tokens cascade.
+      ["DELETE FROM Users WHERE user_id = ?;", [id]],
+    ];
+    for (const [sql, params] of cleanup) {
+      await connection.query(sql, params);
+    }
+
+    const sponsorPart = orgRows[0]?.sponsor_id ? `; Sponsor ID: ${orgRows[0].sponsor_id}` : "";
+    await createAuditLog(
+      target.username,
+      "Account Deletion",
+      "Success",
+      `${target.role === "Driver" ? "Driver" : "User"} ID: ${id}${sponsorPart}; ${target.role} account "${target.name}" permanently deleted by Admin ID ${adminActorId}`,
+      connection
+    );
+
+    await connection.commit();
+    endSessionsForUser(id);
+
+    return res.json({ message: `${target.name}'s ${target.role} account was permanently deleted.` });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    console.error("Admin delete user error:", error);
+    return res.status(500).json({ message: "Failed to delete user" });
+  } finally {
+    if (connection) connection.release();
+  }
+});
 
 //Take Away Role (Dedicated Endpoint)
 app.delete(
@@ -1370,9 +1566,7 @@ app.delete(
       await connection.query("DELETE FROM SponsorUsers WHERE user_id = ?;", [
         targetUserId,
       ]);
-      await connection.query("DELETE FROM Drivers WHERE user_id = ?;", [
-        targetUserId,
-      ]);
+      await detachDriverRecord(connection, targetUserId);
       await connection.query("UPDATE Users SET role = 'None' WHERE user_id = ?;", [
         targetUserId,
       ]);
@@ -1529,29 +1723,15 @@ app.post(
 app.post(
   "/api/admin/drivers/:driverId/assign",
   requireLogin,
+  // Admin only: sponsors add existing drivers through the application process
+  // (or create brand-new drivers), so they cannot pull in another org's drivers.
+  requireAdmin,
   async (req, res) => {
     let connection;
     try {
       const driverId = Number(req.params.driverId);
       const { sponsorId, reason = "Assigned by Administrator" } = req.body || {};
-
-      if (!req.isAdmin && req.userRole !== "Sponsor") {
-        return res
-          .status(403)
-          .json({ message: "Sponsor or Admin access required" });
-      }
-
-      // Sponsors can only add drivers to their OWN organization
-      let targetSponsorId = Number(sponsorId);
-      if (!req.isAdmin) {
-        const sponsorOrg = await getSponsorOrgForUser(pool, req.userId);
-        if (!sponsorOrg) {
-          return res
-            .status(403)
-            .json({ message: "Your sponsor account is not linked to an organization" });
-        }
-        targetSponsorId = sponsorOrg.sponsor_id;
-      }
+      const targetSponsorId = Number(sponsorId);
       if (!Number.isInteger(targetSponsorId) || targetSponsorId < 1) {
         return res
           .status(400)
@@ -1767,10 +1947,13 @@ app.get("/api/audit-logs", requireLogin, requireAdmin, async (req, res) => {
     const conditions = [];
     const params = [];
 
+    // Logs written without a username (e.g. application submissions) are matched
+    // to their driver through driver_id so the role filter still finds them.
     let query = `
       SELECT A.*, U.role AS user_role
       FROM AuditLog A
-      LEFT JOIN Users U ON A.username = U.username
+      LEFT JOIN Users U ON U.username = A.username
+        OR (A.username IS NULL AND U.user_id = A.driver_id)
     `;
 
     if (category && category !== "All") {
@@ -1842,6 +2025,136 @@ app.get("/api/audit-logs/sponsors", requireLogin, requireAdmin, async (req, res)
   catch (error) {
     console.error("Error fetching sponsor audit logs:", error);
     res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+// Sales reports (Admin only): purchases grouped by sponsor or by driver, or every
+// purchase line in detail. Dollar values use each sponsor's current point value.
+app.get("/api/admin/reports/sales", requireLogin, requireAdmin, async (req, res) => {
+  try {
+    const { groupBy = "sponsor", mode = "summary", startDate, endDate, sponsorId, driverId } = req.query;
+    if (!["sponsor", "driver"].includes(groupBy)) {
+      return res.status(400).json({ message: "groupBy must be sponsor or driver" });
+    }
+    if (!["summary", "detail"].includes(mode)) {
+      return res.status(400).json({ message: "mode must be summary or detail" });
+    }
+    for (const value of [startDate, endDate]) {
+      if (value && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
+        return res.status(400).json({ message: "Dates must use the YYYY-MM-DD format" });
+      }
+    }
+    if (startDate && endDate && startDate > endDate) {
+      return res.status(400).json({ message: "The start date must be on or before the end date" });
+    }
+
+    const conditions = [];
+    const params = [];
+    if (startDate) {
+      conditions.push("p.purchased_at >= ?");
+      params.push(`${startDate} 00:00:00`);
+    }
+    if (endDate) {
+      conditions.push("p.purchased_at <= ?");
+      params.push(`${endDate} 23:59:59`);
+    }
+    for (const [value, column] of [[sponsorId, "p.sponsor_id"], [driverId, "p.driver_id"]]) {
+      if (value !== undefined && value !== "" && value !== "All") {
+        const numeric = Number(value);
+        if (!Number.isSafeInteger(numeric) || numeric < 1) {
+          return res.status(400).json({ message: "Invalid sponsor or driver filter" });
+        }
+        conditions.push(`${column} = ?`);
+        params.push(numeric);
+      }
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const from = `
+      FROM DriverPurchases p
+      LEFT JOIN Sponsors s ON s.sponsor_id = p.sponsor_id
+      LEFT JOIN Users u ON u.user_id = p.driver_id`;
+    const money = (points, pointValue) =>
+      Number((Number(points || 0) * Number(pointValue || 0)).toFixed(2));
+
+    if (mode === "detail") {
+      const [rows] = await pool.query(
+        `SELECT p.purchase_id, p.purchased_at, p.driver_id, u.name AS driver_name, u.username AS driver_email,
+                p.sponsor_id, COALESCE(s.company_name, p.sponsor_name) AS sponsor_name, s.point_value,
+                p.item_title, p.points_spent, p.status
+         ${from} ${where}
+         ORDER BY ${groupBy === "sponsor" ? "sponsor_name, p.purchased_at DESC" : "driver_name, p.purchased_at DESC"}, p.purchase_id DESC
+         LIMIT 10000;`,
+        params
+      );
+      return res.json({
+        groupBy,
+        mode,
+        rows: rows.map((row) => ({
+          purchaseId: row.purchase_id,
+          purchasedAt: row.purchased_at,
+          driverId: row.driver_id,
+          driverName: row.driver_name || `Deleted user #${row.driver_id}`,
+          driverEmail: row.driver_email || "",
+          sponsorId: row.sponsor_id,
+          sponsorName: row.sponsor_name,
+          itemTitle: row.item_title,
+          points: Number(row.points_spent),
+          dollars: money(row.points_spent, row.point_value),
+          status: row.status,
+        })),
+      });
+    }
+
+    const active = "p.status <> 'CANCELLED'";
+    const totals = `
+      SUM(${active}) AS order_count,
+      SUM(p.status = 'CANCELLED') AS cancelled_count,
+      COALESCE(SUM(CASE WHEN ${active} THEN p.points_spent ELSE 0 END), 0) AS points`;
+    const [rows] = groupBy === "sponsor"
+      ? await pool.query(
+        `SELECT p.sponsor_id, COALESCE(s.company_name, MAX(p.sponsor_name)) AS sponsor_name, s.point_value,
+                COUNT(DISTINCT p.driver_id) AS driver_count, ${totals}
+         ${from} ${where}
+         GROUP BY p.sponsor_id, s.company_name, s.point_value
+         ORDER BY sponsor_name;`,
+        params
+      )
+      : await pool.query(
+        `SELECT p.driver_id, u.name AS driver_name, u.username AS driver_email,
+                p.sponsor_id, COALESCE(s.company_name, MAX(p.sponsor_name)) AS sponsor_name, s.point_value,
+                ${totals}
+         ${from} ${where}
+         GROUP BY p.driver_id, u.name, u.username, p.sponsor_id, s.company_name, s.point_value
+         ORDER BY driver_name, sponsor_name;`,
+        params
+      );
+
+    return res.json({
+      groupBy,
+      mode,
+      rows: rows.map((row) => ({
+        sponsorId: row.sponsor_id,
+        sponsorName: row.sponsor_name,
+        pointValue: row.point_value == null ? null : Number(row.point_value),
+        ...(groupBy === "sponsor"
+          ? { driverCount: Number(row.driver_count) }
+          : {
+            driverId: row.driver_id,
+            driverName: row.driver_name || `Deleted user #${row.driver_id}`,
+            driverEmail: row.driver_email || "",
+          }),
+        orderCount: Number(row.order_count || 0),
+        cancelledCount: Number(row.cancelled_count || 0),
+        points: Number(row.points),
+        dollars: money(row.points, row.point_value),
+      })),
+    });
+  } catch (error) {
+    console.error("Sales report error:", error);
+    if (error.code === "ER_NO_SUCH_TABLE") {
+      return res.status(503).json({ message: "Purchase records are not set up yet." });
+    }
+    return res.status(500).json({ message: "Unable to build the sales report" });
   }
 });
 

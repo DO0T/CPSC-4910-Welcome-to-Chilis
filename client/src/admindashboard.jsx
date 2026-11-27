@@ -1,8 +1,10 @@
 import SmartTable from './SmartTable.jsx';
+import AdminSalesReports from './AdminSalesReports.jsx';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import LogoutButton from './logoutbutton.jsx';
 import './admindashboard.css';
+import { downloadCsv, isoDate, today } from './reportUtils.js';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL ||
   (import.meta.env.DEV ? 'http://localhost:5000' : 'http://52.23.134.146:5000');
@@ -291,6 +293,35 @@ function AdminDashboard() {
     }
   };
 
+  // --- Permanent Account Deletion (Drivers & Sponsors) ---
+  const handleDeleteUser = async (user) => {
+    clearFeedback();
+    const typed = window.prompt(
+      `Permanently delete ${user.name}'s ${user.role} account? This cannot be undone.\n\n` +
+      'Their login, messages, support tickets, disputes and sponsor memberships are removed. ' +
+      'Point history and purchase receipts are kept for reports.\n\n' +
+      `Type their email (${user.email}) to confirm:`
+    );
+    if (typed === null) return;
+    if (typed.trim().toLowerCase() !== String(user.email).toLowerCase()) {
+      setFeedback({ error: 'The email did not match. The account was not deleted.', success: '' });
+      return;
+    }
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/users/${user.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not delete account');
+      setFeedback({ error: '', success: data.message });
+      if (editingUser?.id === user.id) setEditingUser(null);
+      await loadAdminData();
+    } catch (error) {
+      setFeedback({ error: error.message, success: '' });
+    }
+  };
+
   const handleSendPasswordResetEmail = async (email) => {
     clearFeedback();
     try {
@@ -489,29 +520,19 @@ function AdminDashboard() {
 
   const handleDownloadAuditCsv = () => {
     if (!auditLogs.length) return;
-    const headers = ['Log ID', 'Date', 'Username', 'Category', 'Status', 'Details'];
-    const rows = auditLogs.map((log) => [
-      log.log_id,
-      new Date(log.event_date).toISOString(),
-      log.username || 'System',
-      log.event_category,
-      log.status || '',
-      `"${String(log.details || '').replace(/"/g, '""')}"`,
-    ]);
-    const csvContent =
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute(
-      'download',
-      `audit_logs_${new Date().toISOString().slice(0, 10)}.csv`
+    downloadCsv(
+      `audit_logs_${today()}.csv`,
+      ['Log ID', 'Date', 'Username', 'Role', 'Category', 'Status', 'Details'],
+      auditLogs.map((log) => [
+        log.log_id,
+        isoDate(log.event_date),
+        log.username || 'System',
+        log.user_role || '',
+        log.event_category,
+        log.status || '',
+        log.details || '',
+      ])
     );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
   };
 
   // --- Update About Page Sprint Info ---
@@ -723,6 +744,14 @@ function AdminDashboard() {
           </button>
           <button
             type="button"
+            aria-current={activeTab === 'sales' ? 'page' : undefined}
+            className={`admin-tab ${activeTab === 'sales' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('sales')}
+          >
+            Sales reports
+          </button>
+          <button
+            type="button"
             aria-current={activeTab === 'about' ? 'page' : undefined}
             className={`admin-tab ${activeTab === 'about' ? 'is-active' : ''}`}
             onClick={() => setActiveTab('about')}
@@ -867,6 +896,15 @@ function AdminDashboard() {
                                       onClick={() => handleTakeAwayRole(user)}
                                     >
                                       Revoke Role
+                                    </button>
+                                  )}
+                                  {user.role !== 'Admin' && (
+                                    <button
+                                      type="button"
+                                      className="admin-btn-small admin-btn-danger"
+                                      onClick={() => handleDeleteUser(user)}
+                                    >
+                                      Delete Account
                                     </button>
                                   )}
                                 </div>
@@ -1217,12 +1255,12 @@ function AdminDashboard() {
                     </div>
 
                     <div className="admin-field">
-                      <label htmlFor="op-points">
-                        Point Change (use negative to deduct, e.g. -25)
-                      </label>
+                      <label htmlFor="op-points">Point Change</label>
                       <input
                         id="op-points"
                         type="number"
+                        step="1"
+                        aria-describedby="op-points-hint"
                         value={pointForm.pointChange}
                         onChange={(e) =>
                           setPointForm({
@@ -1233,6 +1271,9 @@ function AdminDashboard() {
                         placeholder="e.g. 50 or -25"
                         required
                       />
+                      <span id="op-points-hint" className="admin-field-hint">
+                        Use a negative number to deduct
+                      </span>
                     </div>
 
                     <div className="admin-field">
@@ -1668,6 +1709,7 @@ function AdminDashboard() {
                       <option value="All">All Categories</option>
                       <option value="Login Attempt">Login Attempt</option>
                       <option value="Password Change">Password Change</option>
+                      <option value="Account Deletion">Account Deletion</option>
                       <option value="Point Change">Point Change</option>
                       <option value="Driver Application">
                         Driver Application
@@ -1758,6 +1800,10 @@ function AdminDashboard() {
                   </SmartTable>
                 </div>
               </section>
+            )}
+
+            {activeTab === 'sales' && (
+              <AdminSalesReports sponsors={sponsors} drivers={driverUsers} getToken={getToken} />
             )}
 
             {/* ============================================================

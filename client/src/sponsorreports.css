@@ -1,0 +1,41 @@
+.sponsor-report-form {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: start;
+}
+
+.sponsor-report-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sponsor-report-table-wrapper {
+  overflow-x: auto;
+  padding: 0 20px 20px;
+}
+
+.sponsor-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.sponsor-report-table th,
+.sponsor-report-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid #eeeae3;
+  vertical-align: top;
+}
+
+.sponsor-report-table th {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #706459;
+}
+
+.sponsor-report-table td .sponsor-list-detail {
+  display: block;
+}
