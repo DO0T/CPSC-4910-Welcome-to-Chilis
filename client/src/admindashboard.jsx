@@ -989,6 +989,7 @@ function AdminDashboard() {
                             </label>
                             <select
                               id="edit-sponsor"
+                              required={editForm.role === 'Sponsor'}
                               value={editForm.sponsorId}
                               onChange={(e) =>
                                 setEditForm({
@@ -997,13 +998,21 @@ function AdminDashboard() {
                                 })
                               }
                             >
-                              <option value="">-- Unassigned --</option>
+                              <option value="">
+                                {editForm.role === 'Sponsor' ? '-- Select an organization --' : '-- Unassigned --'}
+                              </option>
                               {sponsors.map((sp) => (
                                 <option key={sp.id} value={sp.id}>
                                   {sp.companyName}
                                 </option>
                               ))}
                             </select>
+                            {editForm.role === 'Driver' && (
+                              <span className="admin-field-hint">
+                                Choosing a sponsor adds the driver to it and makes it their active sponsor.
+                                Use Drop Driver to remove a sponsor.
+                              </span>
+                            )}
                           </div>
                         )}
 

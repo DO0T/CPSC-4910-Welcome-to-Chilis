@@ -1,4 +1,5 @@
 const express = require('express');
+const { withAuditIdColumns } = require('./audit-log');
 
 function createPointDisputesRouter(pool) {
   const router = express.Router();
@@ -236,14 +237,16 @@ function createPointDisputesRouter(pool) {
           'INSERT INTO DriverPoints (driver_id, sponsor_id, point_change, reason) VALUES (?, ?, ?, ?)',
           [rows[0].driver_id, rows[0].sponsor_id, restoredPoints, reason],
         );
-        await connection.query(
-          "INSERT INTO AuditLog (username, event_category, status, details, driver_id, sponsor_id) SELECT username, 'Point Change', 'Success', ?, ?, ? FROM Users WHERE user_id = ?",
-          [
-            `Driver ID: ${rows[0].driver_id}; Sponsor ID: ${rows[0].sponsor_id}; Points changed by ${restoredPoints}; Reason: ${reason}`,
-            rows[0].driver_id,
-            rows[0].sponsor_id,
-            rows[0].driver_id,
-          ],
+        const auditDetails = `Driver ID: ${rows[0].driver_id}; Sponsor ID: ${rows[0].sponsor_id}; Points changed by ${restoredPoints}; Reason: ${reason}`;
+        await withAuditIdColumns(
+          () => connection.query(
+            "INSERT INTO AuditLog (username, event_category, status, details, driver_id, sponsor_id) SELECT username, 'Point Change', 'Success', ?, ?, ? FROM Users WHERE user_id = ?",
+            [auditDetails, rows[0].driver_id, rows[0].sponsor_id, rows[0].driver_id],
+          ),
+          () => connection.query(
+            "INSERT INTO AuditLog (username, event_category, status, details) SELECT username, 'Point Change', 'Success', ? FROM Users WHERE user_id = ?",
+            [auditDetails, rows[0].driver_id],
+          ),
         );
       }
       await connection.query('UPDATE PointDisputes SET status = ? WHERE dispute_id = ?', [

@@ -602,6 +602,11 @@ function createSponsorUsersRouter(pool, createAuditLog) {
         })
       );
     } catch (error) {
+      if (error.code === "ER_BAD_FIELD_ERROR") {
+        return res.status(503).json({
+          message: "Sponsor audit reports need database migration 011. Ask an administrator to apply it.",
+        });
+      }
       console.error("Sponsor audit log error:", error);
       return res.status(500).json({ message: "Unable to load audit logs" });
     }

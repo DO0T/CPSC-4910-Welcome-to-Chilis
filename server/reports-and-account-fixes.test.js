@@ -408,3 +408,93 @@ test('drivers cannot dispute purchase deductions', async () => {
   await request(app).get('/api/point-disputes/removals').set('Authorization', `Bearer ${token}`);
   expect(sqlCalls(pool.query, 'FROM DriverPoints p')[0][0]).toContain('DriverPurchases dp WHERE dp.point_transaction_id = p.id');
 });
+
+// ---------------------------------------------------------------- admin account edit: driver affiliation
+
+describe('admin edit user: driver sponsor affiliation', () => {
+  const editRoutes = (existing, driverRow) => [
+    ['SELECT * FROM Users WHERE user_id', [[existing]]],
+    ['SELECT user_id FROM Users WHERE username', [[]]],
+    ['FROM Sponsors WHERE sponsor_id', (sql) => [[{ sponsor_id: 7 }]]],
+    ['SELECT sponsor_id FROM Drivers WHERE user_id', [driverRow ? [driverRow] : []]],
+  ];
+  const driver = { user_id: 12, name: 'Dana', username: 'd@x.com', role: 'Driver' };
+
+  test('choosing a new sponsor assigns the driver like Assign does', async () => {
+    const token = await loginAsAdmin();
+    route(connection.query, editRoutes(driver, { sponsor_id: 3 }));
+    const response = await request(app).put('/api/admin/users/12').set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Dana', email: 'd@x.com', role: 'Driver', sponsorId: 7 });
+
+    expect(response.statusCode).toBe(200);
+    expect(sqlCalls(connection.query, 'UPDATE Drivers SET sponsor_id = ?')[0][1]).toEqual([7, 12]);
+    expect(sqlCalls(connection.query, 'INSERT INTO DriverSponsorships')[0][1]).toEqual([12, 7]);
+    const audit = sqlCalls(connection.query, 'INSERT INTO AuditLog')[0][1];
+    expect(audit.slice(1, 3)).toEqual(['Driver Application', 'ACCEPTED']);
+    expect(audit.slice(4)).toEqual([12, 7]);
+    expect(connection.commit).toHaveBeenCalled();
+  });
+
+  test('editing only the name keeps the current sponsor and writes no assignment', async () => {
+    const token = await loginAsAdmin();
+    route(connection.query, [
+      ...editRoutes(driver, { sponsor_id: 7 }),
+      ['INSERT INTO DriverSponsorships', [{ affectedRows: 0 }]],
+    ]);
+    const response = await request(app).put('/api/admin/users/12').set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Dana R', email: 'd@x.com', role: 'Driver', sponsorId: 7 });
+
+    expect(response.statusCode).toBe(200);
+    expect(sqlCalls(connection.query, 'INSERT INTO AuditLog')).toHaveLength(0);
+  });
+
+  test('clearing the sponsor is sent to Drop instead of silently unassigning', async () => {
+    const token = await loginAsAdmin();
+    route(connection.query, editRoutes(driver, { sponsor_id: 7 }));
+    const response = await request(app).put('/api/admin/users/12').set('Authorization', `Bearer ${token}`)
+      .send({ role: 'Driver', sponsorId: null });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toMatch(/Drop Driver/);
+    expect(connection.rollback).toHaveBeenCalled();
+    expect(connection.commit).not.toHaveBeenCalled();
+  });
+
+  test('restoring a revoked user as a driver creates the sponsorship membership', async () => {
+    const token = await loginAsAdmin();
+    route(connection.query, editRoutes({ ...driver, role: 'None' }, { sponsor_id: null }));
+    const response = await request(app).put('/api/admin/users/12').set('Authorization', `Bearer ${token}`)
+      .send({ role: 'Driver', sponsorId: 7 });
+
+    expect(response.statusCode).toBe(200);
+    expect(sqlCalls(connection.query, 'INSERT INTO DriverSponsorships')[0][1]).toEqual([12, 7]);
+  });
+
+  test('a user with no driver row gets one when made a driver', async () => {
+    const token = await loginAsAdmin();
+    route(connection.query, editRoutes({ ...driver, role: 'Sponsor' }, null));
+    const response = await request(app).put('/api/admin/users/12').set('Authorization', `Bearer ${token}`)
+      .send({ role: 'Driver', sponsorId: '' });
+
+    expect(response.statusCode).toBe(200);
+    expect(sqlCalls(connection.query, 'INSERT INTO Drivers')[0][1]).toEqual([12, null]);
+    expect(sqlCalls(connection.query, 'INSERT INTO DriverSponsorships')).toHaveLength(0);
+  });
+
+  test('sponsor users must keep an organization', async () => {
+    const token = await loginAsAdmin();
+    route(connection.query, editRoutes({ ...driver, role: 'Sponsor' }, null));
+    const response = await request(app).put('/api/admin/users/12').set('Authorization', `Bearer ${token}`)
+      .send({ role: 'Sponsor', sponsorId: '' });
+    expect(response.statusCode).toBe(400);
+  });
+
+  test('an unknown sponsor organization is rejected', async () => {
+    const token = await loginAsAdmin();
+    route(connection.query, [['FROM Sponsors WHERE sponsor_id', [[]]], ...editRoutes(driver, { sponsor_id: 3 })]);
+    const response = await request(app).put('/api/admin/users/12').set('Authorization', `Bearer ${token}`)
+      .send({ role: 'Driver', sponsorId: 4040 });
+    expect(response.statusCode).toBe(400);
+    expect(sqlCalls(connection.query, 'INSERT INTO DriverSponsorships')).toHaveLength(0);
+  });
+});

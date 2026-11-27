@@ -15,6 +15,7 @@ app.use(cors());
 app.use(express.json({limit: "50mb"}));
 
 const pool = require("./db");
+const { insertAuditLog, withAuditIdColumns } = require('./audit-log');
 const { createSponsorCatalogRouter } = require('./sponsor-catalog');
 const { createAlertRouter } = require('./alerts');
 const { createDriverApplicationsRouter } = require('./driver-applications');
@@ -52,35 +53,7 @@ async function createAuditLog(
   details,
   db = pool
 ) {
-  const query = `
-    INSERT INTO AuditLog
-    (
-      username,
-      event_category,
-      status,
-      details,
-      driver_id,
-      sponsor_id
-    )
-    VALUES (?, ?, ?, ?, ?, ?);
-  `;
-
-  await db.query(query,
-    [
-      username,
-      eventCategory,
-      status,
-      details,
-      auditIdFrom("Driver", details),
-      auditIdFrom("Sponsor", details)
-    ]);
-}
-
-// Every audit detail string uses "Driver ID: n; Sponsor ID: n", so the IDs are
-// stored in their own columns for per-sponsor and per-driver reports.
-function auditIdFrom(label, details) {
-  const match = new RegExp(`${label} ID: (\\d+)`).exec(String(details || ""));
-  return match ? Number(match[1]) : null;
+  await insertAuditLog(db, username, eventCategory, status, details);
 }
 
 function hashResetToken(token) {
@@ -1377,42 +1350,85 @@ app.put(
           ? null
           : Number(sponsorId);
 
-      if (nextRole === "Driver" && existingUser.role === "Driver") {
-        const [currentDrivers] = await connection.query("SELECT sponsor_id FROM Drivers WHERE user_id = ? FOR UPDATE", [targetUserId]);
-        if (currentDrivers.length && Number(currentDrivers[0].sponsor_id || 0) !== Number(parsedSponsorId || 0)) {
+      if (parsedSponsorId !== null) {
+        const [sponsorRows] = Number.isInteger(parsedSponsorId) && parsedSponsorId > 0
+          ? await connection.query("SELECT sponsor_id FROM Sponsors WHERE sponsor_id = ? LIMIT 1;", [parsedSponsorId])
+          : [[]];
+        if (sponsorRows.length === 0) {
           await connection.rollback();
-          return res.status(400).json({ message: "Use Assign or Drop Drivers from Sponsors to change a driver affiliation." });
+          return res.status(400).json({ message: "Selected sponsor organization does not exist" });
         }
+      }
+      if (nextRole === "Sponsor" && parsedSponsorId === null) {
+        await connection.rollback();
+        return res.status(400).json({ message: "Sponsor users must belong to a sponsor organization" });
       }
 
       if (nextRole === "Driver") {
         await connection.query("DELETE FROM SponsorUsers WHERE user_id = ?;", [
           targetUserId,
         ]);
+        const [currentDrivers] = await connection.query(
+          "SELECT sponsor_id FROM Drivers WHERE user_id = ? FOR UPDATE;",
+          [targetUserId]
+        );
+        // A user becoming a Driver has no sponsorships (they were detached), so
+        // only an existing Driver can already have an active sponsor.
+        const currentSponsorId =
+          existingUser.role === "Driver" && currentDrivers.length
+            ? currentDrivers[0].sponsor_id || null
+            : null;
+
+        if (currentSponsorId && parsedSponsorId === null) {
+          // Removing a sponsor must go through Drop, which applies the sponsor's
+          // post-removal point policy and sends the mandatory alert email.
+          await connection.rollback();
+          return res.status(400).json({
+            message: "To remove a driver from a sponsor, use Drop Driver in Sponsor Affiliations.",
+          });
+        }
+
+        if (currentDrivers.length === 0) {
+          await connection.query(
+            "INSERT INTO Drivers (user_id, sponsor_id, total_points) VALUES (?, ?, 0);",
+            [targetUserId, parsedSponsorId]
+          );
+        } else if (parsedSponsorId !== null) {
+          await connection.query(
+            "UPDATE Drivers SET sponsor_id = ? WHERE user_id = ?;",
+            [parsedSponsorId, targetUserId]
+          );
+        }
+
+        if (parsedSponsorId !== null) {
+          // Same as Assign: membership makes the sponsor's catalog and points
+          // available, and the selected sponsor becomes the active one. Other
+          // sponsorships the driver has are kept.
+          const [membership] = await connection.query(
+            `INSERT INTO DriverSponsorships (driver_id, sponsor_id) VALUES (?, ?)
+             ON DUPLICATE KEY UPDATE sponsor_id = sponsor_id;`,
+            [targetUserId, parsedSponsorId]
+          );
+          if (membership.affectedRows === 1) {
+            await createAuditLog(
+              cleanEmail,
+              "Driver Application",
+              "ACCEPTED",
+              `Driver ID: ${targetUserId}; Sponsor ID: ${parsedSponsorId}; Reason: Assigned by Administrator (ID: ${req.sessionData.originalAdminId || req.userId}) from account edit`,
+              connection
+            );
+          }
+        }
+      } else if (nextRole === "Sponsor") {
+        await detachDriverRecord(connection, targetUserId);
         await connection.query(
           `
-            INSERT INTO Drivers (user_id, sponsor_id, total_points)
-            VALUES (?, ?, 0)
+            INSERT INTO SponsorUsers (user_id, sponsor_id)
+            VALUES (?, ?)
             ON DUPLICATE KEY UPDATE sponsor_id = VALUES(sponsor_id);
           `,
           [targetUserId, parsedSponsorId]
         );
-      } else if (nextRole === "Sponsor") {
-        await detachDriverRecord(connection, targetUserId);
-        if (parsedSponsorId) {
-          await connection.query(
-            `
-              INSERT INTO SponsorUsers (user_id, sponsor_id)
-              VALUES (?, ?)
-              ON DUPLICATE KEY UPDATE sponsor_id = VALUES(sponsor_id);
-            `,
-            [targetUserId, parsedSponsorId]
-          );
-        } else {
-          await connection.query("DELETE FROM SponsorUsers WHERE user_id = ?;", [
-            targetUserId,
-          ]);
-        }
       } else if (nextRole === "Admin" || nextRole === "None") {
         await connection.query("DELETE FROM SponsorUsers WHERE user_id = ?;", [
           targetUserId,
@@ -1949,12 +1965,13 @@ app.get("/api/audit-logs", requireLogin, requireAdmin, async (req, res) => {
 
     // Logs written without a username (e.g. application submissions) are matched
     // to their driver through driver_id so the role filter still finds them.
-    let query = `
+    const selectFrom = (withDriverId) => `
       SELECT A.*, U.role AS user_role
       FROM AuditLog A
-      LEFT JOIN Users U ON U.username = A.username
-        OR (A.username IS NULL AND U.user_id = A.driver_id)
+      LEFT JOIN Users U ON U.username = A.username${withDriverId
+        ? "\n        OR (A.username IS NULL AND U.user_id = A.driver_id)" : ""}
     `;
+    let query = "";
 
     if (category && category !== "All") {
       conditions.push("A.event_category = ?");
@@ -1978,7 +1995,10 @@ app.get("/api/audit-logs", requireLogin, requireAdmin, async (req, res) => {
     }
 
     query += " ORDER BY A.event_date DESC LIMIT 500;";
-    const [rows] = await pool.query(query, params);
+    const [rows] = await withAuditIdColumns(
+      () => pool.query(selectFrom(true) + query, params),
+      () => pool.query(selectFrom(false) + query, params)
+    );
 
     res.json(rows);
   } catch (error) {
