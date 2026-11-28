@@ -7,14 +7,14 @@ test.describe.serial('Admin tests', () => {
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         const testsponsor = `testingsponsor-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Sign Up' }).click();
+        await page.getByRole('link', { name: 'Get Started' }).click();
         await page.getByLabel('Name').pressSequentially('John');
         await page.getByLabel('Email').pressSequentially(emaildriver);
         await page.getByLabel('Password', {exact : true}).pressSequentially('password');
         await page.getByLabel('Confirm password', {exact : true}).pressSequentially('password');
         await page.getByRole('button',{name: 'Create driver account'}).click();
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Sign Up' }).click();
+        await page.getByRole('link', { name: 'Get Started' }).click();
         await page.getByRole('radio', {name: 'Sponsor'}).check();
         await page.getByLabel('Full name').pressSequentially('Jane');
         await page.getByLabel('Company name', {exact : true}).pressSequentially(testsponsor);
@@ -23,7 +23,7 @@ test.describe.serial('Admin tests', () => {
         await page.getByLabel('Confirm password', {exact : true}).pressSequentially('password');
         await page.getByRole('button',{name: 'Create sponsor account'}).click();
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').fill('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
@@ -32,7 +32,6 @@ test.describe.serial('Admin tests', () => {
         await row.getByRole('button',{name: 'Edit / Role'}).click();
         await page.locator('#edit-name').fill(`JohnTest-${browserName}`);
         await page.getByRole('button', {name: 'Save Account Changes'}).click();
-        await page.waitForTimeout(1000);
         await row.getByRole('button',{name: 'Edit / Role'}).click();
         await expect(page.locator('#edit-name')).toHaveValue(`JohnTest-${browserName}`);
     });
@@ -43,7 +42,7 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
@@ -55,16 +54,17 @@ test.describe.serial('Admin tests', () => {
         await row.getByRole('button',{name: 'Edit / Role'}).click();
         await expect(page.locator('#edit-email')).toHaveValue(updatedEmaildriver);
     });
+
     test('Edit driver password', async ({ page, browserName }) => {
         const emaildriver = `admintestingdriver-${browserName}@test.example`;
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
-        await page.getByRole('button', {name: 'Log in'}).click();
+        await page.getByRole('button', {name: 'Log in'}).click();        
         let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         await row.getByRole('button',{name: 'Edit / Role'}).click();
         await page.locator('#edit-password').clear();
@@ -83,20 +83,26 @@ test.describe.serial('Admin tests', () => {
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
+        const testsponsor = `testingsponsor-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
         let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         await expect(row.locator('.admin-badge')).toHaveText('Driver')
         await row.getByRole('button',{name: 'Edit / Role'}).click();
+        let sponsorId = await page.locator('#edit-sponsor option').filter({ hasText: testsponsor}).getAttribute('value');
         await page.locator('#edit-role').selectOption('Sponsor');
+        await page.locator('#edit-sponsor').selectOption(sponsorId);
+        await expect(page.locator('#edit-role')).toHaveValue('Sponsor');
         await page.getByRole('button', {name: 'Save Account Changes'}).click();
         await expect(row.locator('.admin-badge')).toHaveText('Sponsor')
         await row.getByRole('button',{name: 'Edit / Role'}).click();
         await expect(page.locator('#edit-role')).toHaveValue('Sponsor');
         await page.locator('#edit-role').selectOption('Driver');
+        sponsorId = await page.locator('#edit-sponsor option').filter({ hasText: '-- Unassigned --'}).getAttribute('value');
+        await page.locator('#edit-sponsor').selectOption(sponsorId);
         await page.getByRole('button', {name: 'Save Account Changes'}).click();
         await expect(row.locator('.admin-badge')).toHaveText('Driver')
         await row.getByRole('button',{name: 'Edit / Role'}).click();
@@ -110,15 +116,18 @@ test.describe.serial('Admin tests', () => {
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         const testsponsor = `testingsponsor-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
         let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         await expect(row.locator('td strong')).toHaveText('Unassigned')
         await row.getByRole('button',{name: 'Edit / Role'}).click();
-        await page.locator('#edit-sponsor').selectOption(testsponsor)
+        let sponsorId = await page.locator('#edit-sponsor option').filter({ hasText: testsponsor}).getAttribute('value');
+        await page.locator('#edit-sponsor').selectOption(sponsorId);
+        await expect(page.locator('#edit-sponsor')).toHaveValue(sponsorId);
         await page.getByRole('button', {name: 'Save Account Changes'}).click();
+        await page.waitForTimeout(1000);
         await expect(row.locator('td strong')).toHaveText(testsponsor)
     });
 
@@ -128,7 +137,7 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
@@ -147,10 +156,11 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
+        
         let row = page.locator('table.admin-table tbody tr').filter({ hasText: emailsponsor});
         await row.getByRole('button',{name: 'Edit / Role'}).click();
         await page.locator('#edit-email').fill(updatedEmailSponsor);
@@ -166,7 +176,7 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
@@ -184,24 +194,6 @@ test.describe.serial('Admin tests', () => {
         await expect(page.locator('#edit-role')).toHaveValue('Sponsor');
     });
 
-    test('Change Sponsor Org', async ({ page, browserName }) => {
-        const emaildriver = `admintestingdriver-${browserName}@test.example`;
-        const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
-        const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
-        const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
-        const testsponsor = `testingsponsor-${browserName}`;
-        await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
-        await page.getByLabel('Email').fill('admin@email.com');
-        await page.getByLabel('Password').pressSequentially('AdminTest');
-        await page.getByRole('button', {name: 'Log in'}).click();
-        let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmailSponsor});
-        await expect(row.locator('td strong')).toHaveText(testsponsor)
-        await row.getByRole('button',{name: 'Edit / Role'}).click();
-        await page.locator('#edit-sponsor').selectOption('-- Unassigned --')
-        await page.getByRole('button', {name: 'Save Account Changes'}).click();
-        await expect(row.locator('td strong')).toHaveText('Unassigned')
-    });
 
     test('Edit sponsor password', async ({ page, browserName }) => {
         const emaildriver = `admintestingdriver-${browserName}@test.example`;
@@ -209,10 +201,11 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
+        
         let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmailSponsor});
         await row.getByRole('button',{name: 'Edit / Role'}).click();
         await page.locator('#edit-password').clear();
@@ -232,10 +225,11 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
+        
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         let rowsponsor = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmailSponsor});
         await page.getByLabel('Filter by role').selectOption('Driver');
@@ -255,11 +249,11 @@ test.describe.serial('Admin tests', () => {
     test('Add points', async ({ page, browserName }) => {
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click()
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         const driverID = await page.locator('#op-driver').locator('option').filter({hasText: updatedEmaildriver}).getAttribute('value')
         await page.locator('#op-driver').selectOption(driverID)
@@ -271,11 +265,12 @@ test.describe.serial('Admin tests', () => {
     test('Deduct points', async ({ page, browserName }) => {
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click();
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
          const driverID = await page.locator('#op-driver').locator('option').filter({hasText: updatedEmaildriver}).getAttribute('value')
         await page.locator('#op-driver').selectOption(driverID)
@@ -288,11 +283,12 @@ test.describe.serial('Admin tests', () => {
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         const testsponsor = `testingsponsor-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click();
+        
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         let driverID = await page.locator('#aff-driver').locator('option').filter({hasText: `JohnTest-${browserName}`}).getAttribute('value');
         let SponsorID = await page.locator('#aff-sponsor').locator('option').filter({hasText: testsponsor}).getAttribute('value');
@@ -308,11 +304,12 @@ test.describe.serial('Admin tests', () => {
             await dialog.accept('Violation of sponsorship agreement');
         })
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click();
+        
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         await rowdriver.getByRole('button', {name: 'Drop from Sponsor'}).click();
         await expect(rowdriver).toContainText('Unassigned')
@@ -321,11 +318,12 @@ test.describe.serial('Admin tests', () => {
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         const testsponsor = `testingsponsor-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click();
+        
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         let driverID = await page.locator('#aff-driver').locator('option').filter({hasText: `JohnTest-${browserName}`}).getAttribute('value');
         let SponsorID = await page.locator('#aff-sponsor').locator('option').filter({hasText: testsponsor, exact : true}).getAttribute('value');
@@ -337,11 +335,12 @@ test.describe.serial('Admin tests', () => {
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         const testsponsor = `testingsponsor-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click();
+        
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         let driverID = await page.locator('#aff-driver').locator('option').filter({hasText: `JohnTest-${browserName}`}).getAttribute('value');
         let SponsorID = await page.locator('#aff-sponsor').locator('option').filter({hasText: testsponsor}).getAttribute('value');
@@ -354,12 +353,12 @@ test.describe.serial('Admin tests', () => {
 
     test('Make a new sponsor', async ({ page, browserName }) => {
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
         const newSponsor = `New Sponsor-${browserName}`
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click();
         await page.locator('#sp-name').fill(newSponsor);
         await page.locator('#sp-value').fill('0.02')
         await page.getByRole('button', {name: 'Add Sponsor Organization'}).click();
@@ -367,15 +366,39 @@ test.describe.serial('Admin tests', () => {
         await expect(SponsorRow).toHaveText(`${newSponsor}$0.0200`);
   
     });
+
+    test('Change Sponsor Org', async ({ page, browserName }) => {
+        const emaildriver = `admintestingdriver-${browserName}@test.example`;
+        const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
+        const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
+        const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
+        const testsponsor = `testingsponsor-${browserName}`;
+        const newSponsor = `New Sponsor-${browserName}`
+        await page.goto('http://localhost:5173/');
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
+        await page.getByLabel('Email').fill('admin@email.com');
+        await page.getByLabel('Password').pressSequentially('AdminTest');
+        await page.getByRole('button', {name: 'Log in'}).click();
+        let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmailSponsor});
+        await expect(row.locator('td strong')).toHaveText(testsponsor)
+        await row.getByRole('button',{name: 'Edit / Role'}).click();
+        let sponsorId = await page.locator('#edit-sponsor option').filter({ hasText: newSponsor}).getAttribute('value');
+        await page.locator('#edit-sponsor').selectOption(sponsorId);
+        await expect(page.locator('#edit-sponsor')).toHaveValue(sponsorId);
+        await page.getByRole('button', {name: 'Save Account Changes'}).click();
+        await expect(row.locator('td strong')).toHaveText(newSponsor)
+    });
+
     test('Assign User to newly created Sponsor', async ({ page, browserName }) => {
         const updatedEmaildriver = `admintesteddriver-${browserName}@test.example`;
         const newSponsor = `New Sponsor-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('tab', {name: 'Driver & Sponsor Operations'}).click()
+        await page.getByRole('button', {name: 'Drivers & sponsors'}).click();
+        
         let rowdriver = await page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         let driverID = await page.locator('#aff-driver').locator('option').filter({hasText: `JohnTest-${browserName}`}).getAttribute('value');
         let SponsorID = await page.locator('#aff-sponsor').locator('option').filter({hasText: newSponsor}).getAttribute('value');
@@ -387,11 +410,11 @@ test.describe.serial('Admin tests', () => {
     });
     test('View as standard Driver', async ({ page, browserName }) => {
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('button', {name: 'View as Standard Driver'}).click();
+        await page.locator('.admin-view-actions').getByRole('button', { name: 'View as driver' }).click();
         await expect(page).toHaveURL('http://localhost:5173/driver-dashboard');
         let banner = page.getByRole('region', {name: 'Admin view-as mode banner'});
         await expect(banner).toContainText('Admin View-As Mode');
@@ -405,10 +428,11 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
+        
         let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmaildriver});
         await row.getByRole('button',{name: 'View As Driver'}).click();
         await expect(page).toHaveURL('http://localhost:5173/driver-dashboard');
@@ -422,11 +446,12 @@ test.describe.serial('Admin tests', () => {
 
     test('View as standard Sponsor', async ({ page, browserName }) => {
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
-        await page.getByRole('button', {name: 'View as Standard Sponsor'}).click();
+        
+        await page.locator('.admin-view-actions').getByRole('button', { name: 'View as sponsor' }).click();
         await expect(page).toHaveURL('http://localhost:5173/sponsor-dashboard');
         let banner = page.getByRole('region', {name: 'Admin view-as mode banner'});
         await expect(banner).toContainText('Admin View-As Mode');
@@ -440,10 +465,11 @@ test.describe.serial('Admin tests', () => {
         const emailsponsor = `admintestingsponsor-${browserName}@test.example`;
         const updatedEmailSponsor = `admintestedsponsro-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Login' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').pressSequentially('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
+        
         let row = page.locator('table.admin-table tbody tr').filter({ hasText: updatedEmailSponsor});
         await row.getByRole('button',{name: 'View As Sponsor'}).click();
         await expect(page).toHaveURL('http://localhost:5173/sponsor-dashboard');
