@@ -154,7 +154,7 @@ test.describe.serial('Driver tests', () => {
 
 test.describe.serial('Sponsor tests', () => {
     test('Sponsor Sign-up and Sign-in', async ({ page, browserName }) => {
-        const email = `janesponsor-${browserName}@test.example`;
+        const email = `janesponsorsignup-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
         await page.getByRole('link', { name: 'Get started' }).click();
         await page.getByRole('radio', {name: 'Sponsor'}).check();
@@ -199,7 +199,7 @@ test.describe.serial('Sponsor tests', () => {
     });
 
     test('Sponsor edit name', async ({ page, browserName }) => {
-        const email = `janesponsor-${browserName}@test.example`;
+        const email = `janesponsorsignup-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill(email);
@@ -209,14 +209,15 @@ test.describe.serial('Sponsor tests', () => {
         await page.getByRole('button', {name: 'Edit profile'}).click();
         await page.getByLabel('Name').fill('Joan');
         await page.getByRole('button',{name: 'save changes'}).click();
+        await expect(page.getByRole('status')).toHaveText('Profile updated successfully');
         await page.getByRole('button', {name: 'Dashboard'}).click();
         await page.getByRole('button', {name: 'Edit profile'}).click();
         await expect(page.getByLabel('Name')).toHaveValue('Joan');
     });
 
     test('Sponsor edit email', async ({ page, browserName }) => {
-        const email = `janesponsor-${browserName}@test.example`;
-        const updatedEmail = `janesponsor1-${browserName}@test.example`;
+        const email = `janesponsorsignup-${browserName}@test.example`;
+        const updatedEmail = `janesponsoreddone-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill(email);
@@ -234,7 +235,7 @@ test.describe.serial('Sponsor tests', () => {
         await expect(page).toHaveURL('http://localhost:5173/sponsor-dashboard')
     });
     test('Sponsor fail edit password', async ({ page, browserName }) => {
-        const updatedEmail = `janesponsor1-${browserName}@test.example`;
+        const updatedEmail = `janesponsoreddone-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill(updatedEmail);
@@ -250,7 +251,7 @@ test.describe.serial('Sponsor tests', () => {
     });
 
     test('Sponsor edit password', async ({ page, browserName }) => {
-        const updatedEmail = `janesponsor1-${browserName}@test.example`;
+        const updatedEmail = `janesponsoreddone-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Log in' }).click();
         await page.getByLabel('Email').fill(updatedEmail);

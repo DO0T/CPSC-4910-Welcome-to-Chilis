@@ -1,19 +1,34 @@
 import { test, expect } from '@playwright/test';
 import { name } from 'nodemailer/lib/package-info.js';
+
+async function showMoreIfNeeded(page) {
+  const footer = page.locator('.smart-list-footer');
+  await page.waitForTimeout(2000);
+  if (await footer.count() === 0) {
+    return;
+  }
+
+  const text = (await footer.locator('span').first().innerText()).trim();
+
+  if (text.startsWith('Showing 10')) {
+    await footer.getByRole('button', { name: 'Show more' }).first().click();
+  }
+}
+
 test.describe.serial('Application testing', () => {
     test('Driver apply for org', async ({ page, browserName }) => {
         const emaildriver = `applicationdriver-${browserName}@test.example`;
         const emailsponsor = `applicationtestingsponsor-${browserName}@test.example`;
         const organization = `Apptestorg-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Sign Up' }).click();
+        await page.getByRole('link', { name: 'Get started' }).click();
         await page.getByLabel('Name').pressSequentially(`John-${browserName}`);
         await page.getByLabel('Email').pressSequentially(emaildriver);
         await page.getByLabel('Password', {exact : true}).pressSequentially('password');
         await page.getByLabel('Confirm password', {exact : true}).pressSequentially('password');
         await page.getByRole('button',{name: 'Create driver account'}).click();
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Sign Up' }).click();
+        await page.getByRole('link', { name: 'Get started' }).click();
         await page.getByRole('radio', {name: 'Sponsor'}).check();
         await page.getByLabel('Full name').pressSequentially('Jane');
         await page.getByLabel('Company name', {exact : true}).pressSequentially(organization);
@@ -26,6 +41,7 @@ test.describe.serial('Application testing', () => {
         await page.getByLabel('Password').pressSequentially('password');
         await page.getByRole('button', {name: 'log in'}).click();
         let appSection = await page.locator('.dashboard-card').filter({has: page.getByRole('heading', {name: 'Apply to a sponsor'})});
+        await page.waitForTimeout(1000)
         await expect(appSection).toBeVisible();
         let sponsor = await appSection.locator('.dashboard-sponsor-item').filter({has: page.getByRole('heading', {name: organization})});
         await sponsor.getByRole('button', {name: 'Apply to sponsor'}).click();
@@ -76,7 +92,7 @@ test.describe.serial('Application testing', () => {
         const emaildenysponsor = `applicationdenialponsor-${browserName}@test.example`;
         const denyorg = `denialOrg-${browserName}`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Sign Up' }).click();
+        await page.getByRole('link', { name: 'Get started' }).click();
         await page.getByRole('radio', {name: 'Sponsor'}).check();
         await page.getByLabel('Full name').pressSequentially('Jane');
         await page.getByLabel('Company name', {exact : true}).pressSequentially(denyorg);
@@ -89,9 +105,7 @@ test.describe.serial('Application testing', () => {
         await page.getByLabel('Password').pressSequentially('password');
         await page.getByRole('button', {name: 'log in'}).click();
         let appSection = await page.locator('.dashboard-card').filter({has: page.getByRole('heading', {name: 'Apply to a sponsor'})});
-        if(appSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await appSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let sponsor = await appSection.locator('.dashboard-sponsor-item').filter({has: page.getByRole('heading', {name: denyorg})});
         await sponsor.getByRole('button', {name: 'Apply to sponsor'}).click();
         let yourApp = await page.locator('.dashboard-card').filter({has: page.getByRole('heading', {name: 'Your applications'})});
@@ -133,14 +147,14 @@ test.describe.serial('Application testing', () => {
         const organization = `Apptestorg-${browserName}`;
         const emailsponsor = `applicationtestingsponsor-${browserName}@test.example`;
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Sign Up' }).click();
+        await page.getByRole('link', { name: 'Get started' }).click();
         await page.getByLabel('Name').pressSequentially(`Wise-${browserName}`);
         await page.getByLabel('Email').pressSequentially('Wise@email.com');
         await page.getByLabel('Password', {exact : true}).pressSequentially('password');
         await page.getByLabel('Confirm password', {exact : true}).pressSequentially('password');
         await page.getByRole('button',{name: 'Create driver account'}).click();
         await page.goto('http://localhost:5173/');
-        await page.getByRole('link', { name: 'Sign Up' }).click();
+        await page.getByRole('link', { name: 'Get started' }).click();
         await page.getByLabel('Full name').pressSequentially(`Belle-${browserName}`);
         await page.getByLabel('Email').pressSequentially('Belle@email.com');
         await page.getByLabel('Password', {exact : true}).pressSequentially('password');
@@ -184,9 +198,7 @@ test.describe.serial('Application testing', () => {
         await page.getByLabel('Password').pressSequentially('password');
         await page.getByRole('button', {name: 'log in'}).click();
         let appSection = await page.locator('.dashboard-card').filter({has: page.getByRole('heading', {name: 'Apply to a sponsor'})});
-        if(appSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await appSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         await expect(appSection).toBeVisible();
         let sponsor = await appSection.locator('.dashboard-sponsor-item').filter({has: page.getByRole('heading', {name: denyorg})});
         await sponsor.getByRole('button', {name: 'Apply to sponsor'}).click();
@@ -197,9 +209,7 @@ test.describe.serial('Application testing', () => {
         await page.getByLabel('Email').pressSequentially('Belle@email.com');
         await page.getByLabel('Password').pressSequentially('password');
         await page.getByRole('button', {name: 'log in'}).click();
-        if(appSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await appSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         await sponsor.getByRole('button', {name: 'Apply to sponsor'}).click();
         await expect(app.getByText('Pending review', {exact: true})).toBeVisible();
         await page.goto('http://localhost:5173/login');

@@ -1,4 +1,19 @@
 import { test, expect } from '@playwright/test';
+
+async function showMoreIfNeeded(page) {
+  const footer = page.locator('.smart-list-footer');
+  await page.waitForTimeout(2000);
+  if (await footer.count() === 0) {
+    return;
+  }
+
+  const text = (await footer.locator('span').first().innerText()).trim();
+
+  if (text.startsWith('Showing 10')) {
+    await footer.getByRole('button', { name: 'Show more' }).first().click();
+  }
+}
+
 test.describe.serial('Audit-Log tests', () => {
     test('Find Audit Logs', async ({ page, browserName }) => {
         const emaildriver = `Roland-${browserName}@test.example`;
@@ -62,9 +77,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Success'});
         let Rolandfail = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Failure'});
@@ -87,9 +100,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Success'});
         let Rolandfail = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Failure'});
@@ -131,9 +142,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Success'});
         let Rolandfail = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Failure'});
@@ -164,6 +173,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByLabel('Email').fill('admin@email.com');
         await page.getByLabel('Password').fill('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
+        await showMoreIfNeeded(page);
         const Rolandrow = page.locator('.admin-table tbody tr').filter({ hasText: emaildriver });
         await Rolandrow.getByRole('button', { name: 'Edit / Role' }).click();
         const popup = page.locator('dialog.admin-user-dialog');
@@ -171,9 +181,7 @@ test.describe.serial('Audit-Log tests', () => {
         await popup.getByRole('button', { name: 'Save Account Changes' }).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Password Change'}).filter({hasText: 'Success'});
         await expect(Rolandsucceed).toContainText('reset password for User')
@@ -194,9 +202,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByLabel('Password').fill('AdminTest');
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'Audit logs'}).click();
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let Angelasucceed = auditTable.getByRole('row').filter({hasText: emailsponsor}).filter({hasText: 'Password Change'}).filter({hasText: 'Success'});
         await expect(Angelasucceed).toContainText('Password changed through profile update')
     });
@@ -210,9 +216,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByLabel('Password').fill('password1');
         await page.getByRole('button', {name: 'Log in'}).click();
         const sponsorSection = page.locator('.dashboard-card').filter({ has: page.getByRole('heading', { name: 'Apply to a sponsor' }) });
-        /*if(sponsorSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await sponsorSection.getByRole('button', {name: 'Show more'}).click()
-        }*/
+        await showMoreIfNeeded(page);
         let sponsor = await sponsorSection.locator('.dashboard-sponsor-item').filter({has: page.getByRole('heading', {name: testsponsor})});
         await sponsor.getByRole('button', {name: 'Apply to sponsor'}).click();
         await page.getByRole('button', {name: 'Log Out'}).click();
@@ -229,9 +233,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Driver Application'}).filter({hasText: 'ACCEPTED'});
         await expect(Rolandsucceed).toBeVisible();
@@ -268,9 +270,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByRole('button', {name: 'audit logs'}).click();
         let auditTable = page.locator('.admin-table');
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let Rolandadd = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Point Change'}).filter({hasText: 'Patron Librarian of General Works'});
         let Rolandminus = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Point Change'}).filter({hasText: 'Dropped A book'});
         await expect(Rolandadd).toBeVisible();
@@ -287,9 +287,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Success'});
         let Rolandfail = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Failure'});
@@ -352,9 +350,7 @@ test.describe.serial('Audit-Log tests', () => {
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Success'});
         let Rolandfail = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Failure'});
@@ -460,9 +456,7 @@ await page.locator('#log-start').fill('2025-02-22');
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Success'});
         let Rolandfail = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Failure'});
@@ -547,9 +541,7 @@ await page.locator('#log-start').fill('2025-02-22');
         await page.getByRole('button', {name: 'Log in'}).click();
         await page.getByRole('button', {name: 'audit logs'}).click();
         const auditSection = page.locator('.admin-card').filter({ has: page.getByRole('heading', { name: 'System Audit Logs' }) });
-        if(auditSection.getByRole('button', {name: 'Show more'}).isEnabled()){
-            await auditSection.getByRole('button', {name: 'Show more'}).click()
-        }
+        await showMoreIfNeeded(page);
         let auditTable = page.locator('.admin-table');
         let Rolandsucceed = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Success'});
         let Rolandfail = auditTable.getByRole('row').filter({hasText: emaildriver}).filter({hasText: 'Login Attempt'}).filter({hasText: 'Failure'});
