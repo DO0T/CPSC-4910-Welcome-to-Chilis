@@ -1,5 +1,6 @@
 const express = require("express");
 const bcrypt = require("bcrypt");
+const { auditTextId, withAuditIdColumns } = require("./audit-log");
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -378,14 +379,22 @@ function createSponsorUsersRouter(pool, createAuditLog) {
       }
 
       // Only purchases paid with this organization's points.
-      const [rows] = await pool.query(
+      // status_updated_at comes from migration 011; history still loads without it.
+      const historyQuery = (updatedAt) => pool.query(
         `SELECT purchase_id, item_title, item_image_url, points_spent, status, purchased_at,
-                delivery_address, contact_email, status_updated_at
+                delivery_address, contact_email, ${updatedAt} AS status_updated_at
          FROM DriverPurchases
          WHERE driver_id = ? AND sponsor_id = ?
          ORDER BY purchased_at DESC, purchase_id DESC;`,
         [driverId, sponsorId]
       );
+      let rows;
+      try {
+        [rows] = await historyQuery("status_updated_at");
+      } catch (error) {
+        if (error.code !== "ER_BAD_FIELD_ERROR") throw error;
+        [rows] = await historyQuery("NULL");
+      }
       const pointValue = Number(req.sponsorOrg.point_value) || 0;
       return res.json(
         rows.map((row) => ({
@@ -504,6 +513,11 @@ function createSponsorUsersRouter(pool, createAuditLog) {
       });
     } catch (error) {
       if (connection) await connection.rollback();
+      if (error.code === "ER_BAD_FIELD_ERROR") {
+        return res.status(503).json({
+          message: "Updating purchase status needs database migration 011. Ask an administrator to apply it.",
+        });
+      }
       console.error("Sponsor purchase status error:", error);
       return res.status(500).json({ message: "Unable to update purchase status" });
     } finally {
@@ -541,44 +555,54 @@ function createSponsorUsersRouter(pool, createAuditLog) {
 
       // A log belongs to this organization when it names this sponsor, or names no
       // sponsor but concerns one of this organization's drivers or sponsor users
-      // (login attempts and password changes).
-      const conditions = [
-        `(A.sponsor_id = ?
-          OR (A.sponsor_id IS NULL AND (
-            COALESCE(A.driver_id, CASE WHEN U.role = 'Driver' THEN U.user_id END) IN (
-              SELECT driver_id FROM DriverSponsorships WHERE sponsor_id = ?
-              UNION SELECT user_id FROM Drivers WHERE sponsor_id = ?)
-            OR U.user_id IN (SELECT user_id FROM SponsorUsers WHERE sponsor_id = ?))))`,
-      ];
-      const params = [sponsorId, sponsorId, sponsorId, sponsorId];
+      // (login attempts and password changes). Before migration 011 there are no
+      // driver_id/sponsor_id columns, so the IDs are read from the details text
+      // ("Driver ID: n; Sponsor ID: n"), exactly as the migration backfills them.
+      const buildQuery = (withIdColumns) => {
+        const driverCol = withIdColumns ? "A.driver_id" : auditTextId("Driver");
+        const sponsorCol = withIdColumns ? "A.sponsor_id" : auditTextId("Sponsor");
+        const logDriver = `COALESCE(${driverCol}, CASE WHEN U.role = 'Driver' THEN U.user_id END)`;
+        const conditions = [
+          `(${sponsorCol} = ?
+            OR (${sponsorCol} IS NULL AND (
+              ${logDriver} IN (
+                SELECT driver_id FROM DriverSponsorships WHERE sponsor_id = ?
+                UNION SELECT user_id FROM Drivers WHERE sponsor_id = ?)
+              OR U.user_id IN (SELECT user_id FROM SponsorUsers WHERE sponsor_id = ?))))`,
+        ];
+        const params = [sponsorId, sponsorId, sponsorId, sponsorId];
 
-      if (category && category !== "All") {
-        conditions.push("A.event_category = ?");
-        params.push(category);
-      }
-      if (startDate) {
-        conditions.push("A.event_date >= ?");
-        params.push(`${startDate} 00:00:00`);
-      }
-      if (endDate) {
-        conditions.push("A.event_date <= ?");
-        params.push(`${endDate} 23:59:59`);
-      }
-      if (numericDriverId) {
-        conditions.push("COALESCE(A.driver_id, CASE WHEN U.role = 'Driver' THEN U.user_id END) = ?");
-        params.push(numericDriverId);
-      }
+        if (category && category !== "All") {
+          conditions.push("A.event_category = ?");
+          params.push(category);
+        }
+        if (startDate) {
+          conditions.push("A.event_date >= ?");
+          params.push(`${startDate} 00:00:00`);
+        }
+        if (endDate) {
+          conditions.push("A.event_date <= ?");
+          params.push(`${endDate} 23:59:59`);
+        }
+        if (numericDriverId) {
+          conditions.push(`${logDriver} = ?`);
+          params.push(numericDriverId);
+        }
 
-      const [rows] = await pool.query(
-        `SELECT A.log_id, A.event_date, A.username, A.event_category, A.status, A.details,
-                A.driver_id, U.name AS user_name, U.role AS user_role
-         FROM AuditLog A
-         LEFT JOIN Users U ON U.username = A.username
-           OR (A.username IS NULL AND U.user_id = A.driver_id)
-         WHERE ${conditions.join(" AND ")}
-         ORDER BY A.event_date DESC, A.log_id DESC
-         LIMIT ${AUDIT_LOG_LIMIT};`,
-        params
+        const sql = `SELECT A.log_id, A.event_date, A.username, A.event_category, A.status, A.details,
+                  ${driverCol} AS driver_id, U.name AS user_name, U.role AS user_role
+           FROM AuditLog A
+           LEFT JOIN Users U ON U.username = A.username
+             OR (A.username IS NULL AND U.user_id = ${driverCol})
+           WHERE ${conditions.join(" AND ")}
+           ORDER BY A.event_date DESC, A.log_id DESC
+           LIMIT ${AUDIT_LOG_LIMIT};`;
+        return [sql, params];
+      };
+
+      const [rows] = await withAuditIdColumns(
+        () => pool.query(...buildQuery(true)),
+        () => pool.query(...buildQuery(false))
       );
 
       return res.json(
@@ -592,7 +616,7 @@ function createSponsorUsersRouter(pool, createAuditLog) {
             username: row.username,
             userName: row.user_name || null,
             userRole: row.user_role || null,
-            driverId: row.driver_id,
+            driverId: row.driver_id === null || row.driver_id === undefined ? null : Number(row.driver_id),
             category: row.event_category,
             status: row.status,
             details,
@@ -602,11 +626,6 @@ function createSponsorUsersRouter(pool, createAuditLog) {
         })
       );
     } catch (error) {
-      if (error.code === "ER_BAD_FIELD_ERROR") {
-        return res.status(503).json({
-          message: "Sponsor audit reports need database migration 011. Ask an administrator to apply it.",
-        });
-      }
       console.error("Sponsor audit log error:", error);
       return res.status(500).json({ message: "Unable to load audit logs" });
     }

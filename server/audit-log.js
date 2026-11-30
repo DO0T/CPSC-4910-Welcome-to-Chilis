@@ -11,6 +11,14 @@ function auditIdFrom(label, details) {
   return match ? Number(match[1]) : null;
 }
 
+// SQL that reads an ID out of AuditLog.details the way migration 011 backfills
+// it, for databases without the driver_id/sponsor_id columns. label is a
+// constant ("Driver" or "Sponsor"), never user input.
+function auditTextId(label) {
+  if (label !== 'Driver' && label !== 'Sponsor') throw new Error(`Unknown audit id label: ${label}`);
+  return `CAST(SUBSTRING_INDEX(REGEXP_SUBSTR(A.details, '${label} ID: [0-9]+'), ' ', -1) AS UNSIGNED)`;
+}
+
 // Runs withIds(); if the ID columns do not exist yet, runs legacy() instead and
 // skips the ID form for a minute (so a migration applied later is picked up).
 // A failed statement does not end a MySQL transaction, so retrying is safe.
@@ -45,4 +53,4 @@ async function insertAuditLog(db, username, eventCategory, status, details) {
   );
 }
 
-module.exports = { auditIdFrom, insertAuditLog, withAuditIdColumns };
+module.exports = { auditIdFrom, auditTextId, insertAuditLog, withAuditIdColumns };

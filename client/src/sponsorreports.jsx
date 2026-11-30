@@ -215,7 +215,7 @@ function SponsorReports() {
           {logs.error && <p className="dashboard-message" role="alert">{logs.error}</p>}
           {logs.loading ? (
             <p className="dashboard-message" role="status">Loading report…</p>
-          ) : logs.data.length === 0 ? (
+          ) : logs.error ? null : logs.data.length === 0 ? (
             <p className="dashboard-message">No audit log entries match these filters.</p>
           ) : (
             <div className="sponsor-report-table-wrapper">
